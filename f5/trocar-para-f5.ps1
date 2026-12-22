@@ -1,0 +1,313 @@
+﻿<#
+.SYNOPSIS
+    Troca o RustDesk comum pelo F5AcessoRemoto nesta máquina, mantendo o mesmo ID.
+    SÓ PARA O TESTE NA BANCADA (Windows). Depois de aprovado, a lógica vai para o
+    instalar-rustdesk.ps1 do sistema_F5.
+
+.DESCRIPTION
+    O RustDesk guarda ID, chaves e senha permanente em arquivos com o nome do programa
+    (RustDesk.toml, RustDesk2.toml...) numa pasta RustDesk. O F5AcessoRemoto procura
+    F5AcessoRemoto*.toml numa pasta F5AcessoRemoto; sem a cópia, o ID seria outro.
+
+    1. Lê o ID do RustDesk comum (pelo serviço) e para o serviço e os processos dele.
+    2. Faz backup com data das pastas de config (em %ProgramData%\F5AcessoRemoto-troca,
+       só Administradores e SYSTEM leem) e copia a config da conta do serviço e a do usuário
+       para as pastas F5AcessoRemoto\config, trocando o prefixo RustDesk por F5AcessoRemoto no
+       nome de cada arquivo.
+    3. Desinstala o RustDesk comum e instala o F5AcessoRemoto em silêncio (--silent-install).
+    4. Lê o ID novo (pelo serviço novo) e compara com o antigo.
+
+    Nada de senha na tela, no log ou em argumento: a senha permanente vai junto com a config
+    (cifrada, como o próprio RustDesk guarda) e o script não abre o conteúdo dos arquivos.
+
+.PARAMETER Instalador
+    Caminho do F5AcessoRemoto-<versão>-x86_64.exe (artefato do workflow f5-windows).
+
+.PARAMETER TimeoutSec
+    Quanto esperar (em segundos) pela desinstalação, pela instalação e pelo serviço novo.
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\trocar-para-f5.ps1 -Instalador .\F5AcessoRemoto-1.4.9-x86_64.exe
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)][string]$Instalador,
+    [int]$TimeoutSec = 180
+)
+
+Set-StrictMode -Version 2
+$ErrorActionPreference = 'Stop'
+
+$NomeAntigo = 'RustDesk'
+$NomeNovo = 'F5AcessoRemoto'
+$ChaveUninstall = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+# Pastas de config (libs/hbb_common/src/config.rs: Config::path() e patch()): a conta do serviço
+# (SYSTEM) é redirecionada para o perfil LocalService.
+$PerfilServico = Join-Path $env:windir 'ServiceProfiles\LocalService\AppData\Roaming'
+$Pastas = @(
+    @{ Nome = 'servico'; Antiga = (Join-Path $PerfilServico "$NomeAntigo\config"); Nova = (Join-Path $PerfilServico "$NomeNovo\config"); Obrigatoria = $true },
+    @{ Nome = 'usuario'; Antiga = (Join-Path $env:APPDATA "$NomeAntigo\config"); Nova = (Join-Path $env:APPDATA "$NomeNovo\config"); Obrigatoria = $false }
+)
+
+function Write-Passo([string]$Texto) { Write-Host ''; Write-Host "== $Texto" -ForegroundColor Cyan }
+function Write-Ok([string]$Texto) { Write-Host "   ok: $Texto" -ForegroundColor Green }
+function Write-Info([string]$Texto) { Write-Host "   $Texto" }
+function Write-Aviso([string]$Texto) { Write-Host "   AVISO: $Texto" -ForegroundColor Yellow }
+function Stop-Troca([string]$Texto) {
+    Write-Host ''
+    Write-Host "PAROU: $Texto" -ForegroundColor Red
+    if ($script:Backup) { Write-Host "Backup e log: $script:Backup" -ForegroundColor Yellow }
+    try { Stop-Transcript | Out-Null } catch {}
+    exit 1
+}
+
+function Get-Instalacao([string]$Nome) {
+    $k = Join-Path $ChaveUninstall $Nome
+    if (-not (Test-Path $k)) { return $null }
+    return Get-ItemProperty -Path $k
+}
+
+function Get-Valor($Objeto, [string]$Campo) {
+    $prop = $Objeto.PSObject.Properties[$Campo]
+    if ($prop) { return [string]$prop.Value }
+    return ''
+}
+
+# Roda o programa com argumentos fixos (nunca senha) e devolve a saída, com limite de tempo.
+function Invoke-Cli([string]$Exe, [string]$Argumentos, [int]$Segundos = 30) {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe
+    $psi.Arguments = $Argumentos
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $saida = $p.StandardOutput.ReadToEndAsync()
+    if (-not $p.WaitForExit($Segundos * 1000)) {
+        try { $p.Kill() } catch {}
+        return ''
+    }
+    return ($saida.Result | Out-String).Trim()
+}
+
+# O --get-id pergunta ao serviço pelo pipe \\.\pipe\<nome>\query (src/ipc.rs: get_id). Se o pipe
+# não existe, ele lê a config do usuário que rodou o comando, que pode ter outro ID (ou gerar um
+# novo). Por isso só lemos o ID com o pipe do serviço no ar.
+function Test-PipeServico([string]$Nome) {
+    $alvo = "$Nome\query"
+    try {
+        $pipes = [System.IO.Directory]::GetFiles('\\.\pipe\')
+    } catch {
+        $pipes = @(Get-ChildItem '\\.\pipe\' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+    }
+    foreach ($p in $pipes) {
+        if ($p -like "*\pipe\$alvo") { return $true }
+    }
+    return $false
+}
+
+function Wait-Ate([scriptblock]$Condicao, [int]$Segundos, [string]$Oque) {
+    $fim = (Get-Date).AddSeconds($Segundos)
+    while ((Get-Date) -lt $fim) {
+        if (& $Condicao) { return $true }
+        Start-Sleep -Seconds 2
+    }
+    Write-Aviso "passou de $Segundos s esperando: $Oque"
+    return $false
+}
+
+function Get-IdPeloServico([string]$Exe, [string]$Nome) {
+    if (-not (Wait-Ate { Test-PipeServico $Nome } $TimeoutSec "o serviço $Nome responder (pipe $Nome\query)")) {
+        return ''
+    }
+    for ($i = 0; $i -lt 10; $i++) {
+        $id = Invoke-Cli $Exe '--get-id'
+        $id = ($id -split "`r?`n" | Where-Object { $_ -match '^\s*[A-Za-z0-9_-]{6,}\s*$' } | Select-Object -Last 1)
+        if ($id) { return $id.Trim() }
+        Start-Sleep -Seconds 3
+    }
+    return ''
+}
+
+function Get-ResumoPasta([string]$Pasta) {
+    # Nomes e tamanhos, nunca o conteúdo.
+    return @(Get-ChildItem -LiteralPath $Pasta -Recurse -File | ForEach-Object {
+        $_.FullName.Substring($Pasta.Length).TrimStart('\') + " ($($_.Length) bytes)"
+    })
+}
+
+function Copy-Conferido([string]$De, [string]$Para) {
+    New-Item -ItemType Directory -Force -Path $Para | Out-Null
+    Copy-Item -Path (Join-Path $De '*') -Destination $Para -Recurse -Force
+    $a = @(Get-ChildItem -LiteralPath $De -Recurse -File)
+    foreach ($f in $a) {
+        $rel = $f.FullName.Substring($De.Length).TrimStart('\')
+        $g = Join-Path $Para $rel
+        if (-not (Test-Path -LiteralPath $g)) { Stop-Troca "a cópia não trouxe $rel" }
+        if ((Get-FileHash -LiteralPath $f.FullName).Hash -ne (Get-FileHash -LiteralPath $g).Hash) {
+            Stop-Troca "a cópia de $rel não confere"
+        }
+    }
+    return $a.Count
+}
+
+# ------------------------------------------------------------------------------------------
+Write-Host "Troca do RustDesk comum pelo $NomeNovo, mantendo o ID (teste na Bancada)" -ForegroundColor Cyan
+
+Write-Passo 'Conferência inicial'
+$admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $admin) { Stop-Troca 'rode como administrador (PowerShell -> Executar como administrador).' }
+if (-not [Environment]::Is64BitProcess) { Stop-Troca 'rode no PowerShell de 64 bits.' }
+$Instalador = (Resolve-Path -LiteralPath $Instalador -ErrorAction SilentlyContinue).Path
+if (-not $Instalador -or -not (Test-Path -LiteralPath $Instalador -PathType Leaf)) { Stop-Troca 'não achei o arquivo do instalador (-Instalador).' }
+Write-Ok "instalador: $Instalador"
+Write-Info "SHA-256: $((Get-FileHash -LiteralPath $Instalador -Algorithm SHA256).Hash.ToLower())  (confira com o SHA256SUMS do build)"
+
+if (Get-Instalacao $NomeNovo) { Stop-Troca "o $NomeNovo já está instalado nesta máquina." }
+$velho = Get-Instalacao $NomeAntigo
+if (-not $velho) { Stop-Troca 'o RustDesk comum não está instalado (não achei a chave de desinstalação RustDesk).' }
+$pastaVelha = (Get-Valor $velho 'InstallLocation').TrimEnd('\')
+if (-not $pastaVelha) { $pastaVelha = Join-Path $env:ProgramFiles $NomeAntigo }
+$exeVelho = Join-Path $pastaVelha "$NomeAntigo.exe"
+if (-not (Test-Path -LiteralPath $exeVelho)) { Stop-Troca "não achei $exeVelho" }
+Write-Ok "RustDesk comum instalado em $pastaVelha"
+foreach ($p in $Pastas) {
+    if (Test-Path -LiteralPath $p.Antiga) {
+        Write-Ok "config ($($p.Nome)): $($p.Antiga)"
+    } elseif ($p.Obrigatoria) {
+        Stop-Troca "não achei a config da conta do serviço em $($p.Antiga)"
+    } else {
+        Write-Aviso "sem config do usuário em $($p.Antiga) (só a do serviço será copiada)"
+    }
+}
+if (-not (Test-Path -LiteralPath (Join-Path $Pastas[0].Antiga "$NomeAntigo.toml"))) {
+    Stop-Troca "não achei $NomeAntigo.toml (o arquivo do ID) na config da conta do serviço."
+}
+
+# Backup e log ficam numa pasta que só Administradores (S-1-5-32-544) e SYSTEM (S-1-5-18) leem:
+# a config tem as chaves da máquina e a senha permanente cifrada.
+$script:Backup = Join-Path $env:ProgramData ("$NomeNovo-troca\backup-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+New-Item -ItemType Directory -Force -Path $script:Backup | Out-Null
+& icacls.exe $script:Backup /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
+if ($LASTEXITCODE -ne 0) { Stop-Troca 'não consegui restringir o acesso à pasta de backup.' }
+Start-Transcript -Path (Join-Path $script:Backup 'troca.log') | Out-Null
+
+Write-Passo '1. ID do RustDesk comum e parada do serviço'
+$servicoVelho = Get-Service -Name $NomeAntigo -ErrorAction SilentlyContinue
+if (-not $servicoVelho) { Stop-Troca "não achei o serviço $NomeAntigo." }
+if ($servicoVelho.Status -ne 'Running') {
+    Write-Info "o serviço $NomeAntigo está $($servicoVelho.Status); iniciando para ler o ID..."
+    Start-Service -Name $NomeAntigo
+}
+$idAntigo = Get-IdPeloServico $exeVelho $NomeAntigo
+if (-not $idAntigo) { Stop-Troca 'não consegui ler o ID do RustDesk comum pelo serviço. Nada foi alterado.' }
+Write-Ok "ID do RustDesk comum: $idAntigo"
+
+Stop-Service -Name $NomeAntigo -Force
+if (-not (Wait-Ate { (Get-Service -Name $NomeAntigo).Status -eq 'Stopped' } 60 "o serviço $NomeAntigo parar")) {
+    Stop-Troca "o serviço $NomeAntigo não parou. Nada foi copiado."
+}
+Get-Process -Name $NomeAntigo -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 2
+Write-Ok "serviço $NomeAntigo parado e processos encerrados"
+
+Write-Passo '2. Backup e cópia da config'
+foreach ($p in $Pastas) {
+    if (Test-Path -LiteralPath $p.Antiga) {
+        $n = Copy-Conferido $p.Antiga (Join-Path $script:Backup "$($p.Nome)-$NomeAntigo")
+        Write-Ok "backup da config $($p.Nome) do RustDesk: $n arquivo(s)"
+    }
+    if (Test-Path -LiteralPath $p.Nova) {
+        $n = Copy-Conferido $p.Nova (Join-Path $script:Backup "$($p.Nome)-$NomeNovo-antes")
+        Write-Aviso "já existia config $($p.Nome) do $NomeNovo (backup: $n arquivo(s)); será substituída"
+        Remove-Item -LiteralPath $p.Nova -Recurse -Force
+    }
+}
+Set-Content -LiteralPath (Join-Path $script:Backup 'LEIA-ME.txt') -Encoding UTF8 -Value @(
+    "Backup da troca RustDesk -> $NomeNovo, $(Get-Date -Format 'dd/MM/yyyy HH:mm:ss')",
+    "ID do RustDesk comum: $idAntigo",
+    "servico-$NomeAntigo  = $($Pastas[0].Antiga)",
+    "usuario-$NomeAntigo  = $($Pastas[1].Antiga)",
+    "Para voltar: veja o fim do troca.log."
+)
+
+foreach ($p in $Pastas) {
+    if (-not (Test-Path -LiteralPath $p.Antiga)) { continue }
+    Write-Info "config $($p.Nome): $($p.Antiga) -> $($p.Nova)"
+    $n = Copy-Conferido $p.Antiga $p.Nova
+    # Troca o prefixo RustDesk -> F5AcessoRemoto no nome dos arquivos da pasta config
+    # (RustDesk.toml, RustDesk2.toml, RustDesk_local.toml, RustDesk_default.toml,
+    # RustDesk_status.toml, RustDesk_lan_peers.toml, RustDesk_ab, RustDesk_group...).
+    # A pasta peers\ não tem o nome do programa e vai como está.
+    Get-ChildItem -LiteralPath $p.Nova -File | Where-Object { $_.Name -clike "$NomeAntigo*" } | ForEach-Object {
+        $novo = $NomeNovo + $_.Name.Substring($NomeAntigo.Length)
+        Rename-Item -LiteralPath $_.FullName -NewName $novo
+        Write-Info "   $($_.Name) -> $novo"
+    }
+    $idVelhoArq = Join-Path $p.Antiga "$NomeAntigo.toml"
+    $idNovoArq = Join-Path $p.Nova "$NomeNovo.toml"
+    if (Test-Path -LiteralPath $idVelhoArq) {
+        if (-not (Test-Path -LiteralPath $idNovoArq)) { Stop-Troca "não ficou $idNovoArq" }
+        if ((Get-FileHash -LiteralPath $idVelhoArq).Hash -ne (Get-FileHash -LiteralPath $idNovoArq).Hash) { Stop-Troca "$idNovoArq não confere com o original" }
+    }
+    Write-Ok "config $($p.Nome) copiada ($n arquivo(s))"
+    Get-ResumoPasta $p.Nova | ForEach-Object { Write-Info "      $_" }
+}
+
+Write-Passo '3. Desinstalação do RustDesk comum'
+$desinst = Get-Valor $velho 'UninstallString'
+if ($desinst -match '(?i)msiexec') {
+    if ($desinst -notmatch '\{[0-9A-Fa-f-]{36}\}') { Stop-Troca "não entendi o desinstalador MSI: $desinst" }
+    Write-Info "RustDesk instalado por MSI: msiexec /x $($Matches[0]) /qn"
+    $proc = Start-Process -FilePath 'msiexec.exe' -ArgumentList "/x $($Matches[0]) /qn" -PassThru
+} else {
+    Write-Info "$exeVelho --uninstall"
+    $proc = Start-Process -FilePath $exeVelho -ArgumentList '--uninstall' -PassThru
+}
+$okDesinst = Wait-Ate { (-not (Get-Instalacao $NomeAntigo)) -and (-not (Get-Service -Name $NomeAntigo -ErrorAction SilentlyContinue)) } $TimeoutSec 'a desinstalação do RustDesk comum'
+if (-not $okDesinst) { Stop-Troca 'o RustDesk comum não saiu por inteiro (chave de desinstalação ou serviço ainda lá). O F5 não foi instalado.' }
+Write-Ok 'RustDesk comum desinstalado'
+foreach ($p in $Pastas) {
+    if (Test-Path -LiteralPath (Join-Path $p.Antiga "$NomeAntigo.toml")) {
+        Write-Ok "o desinstalador não apagou a config $($p.Nome) do RustDesk ($($p.Antiga))"
+    }
+}
+
+Write-Passo "4. Instalação do $NomeNovo (--silent-install)"
+$null = Start-Process -FilePath $Instalador -ArgumentList '--silent-install' -PassThru
+$okInst = Wait-Ate {
+    (Get-Instalacao $NomeNovo) -and ((Get-Service -Name $NomeNovo -ErrorAction SilentlyContinue) -and ((Get-Service -Name $NomeNovo).Status -eq 'Running'))
+} $TimeoutSec "a instalação do $NomeNovo e o serviço dele rodando"
+if (-not $okInst) { Stop-Troca "o $NomeNovo não terminou de instalar (ou o serviço não subiu). Veja 'Para voltar' abaixo no log." }
+$novo = Get-Instalacao $NomeNovo
+$pastaNova = (Get-Valor $novo 'InstallLocation').TrimEnd('\')
+if (-not $pastaNova) { $pastaNova = Join-Path $env:ProgramFiles $NomeNovo }
+$exeNovo = Join-Path $pastaNova "$NomeNovo.exe"
+if (-not (Test-Path -LiteralPath $exeNovo)) { Stop-Troca "não achei $exeNovo" }
+Write-Ok "$NomeNovo instalado em $pastaNova, serviço rodando"
+
+Write-Passo '5. Conferência do ID'
+$idNovo = Get-IdPeloServico $exeNovo $NomeNovo
+Write-Host ''
+Write-Host "   ID antigo (RustDesk comum): $idAntigo"
+Write-Host "   ID novo   ($NomeNovo):  $(if ($idNovo) { $idNovo } else { '(não consegui ler)' })"
+Write-Host ''
+if ($idNovo -and ($idNovo -eq $idAntigo)) {
+    Write-Host "   ID MANTIDO: a máquina continua como $idAntigo." -ForegroundColor Green
+    Write-Host "   Backup e log: $script:Backup"
+    try { Stop-Transcript | Out-Null } catch {}
+    exit 0
+}
+
+Write-Host '   O ID NÃO É O MESMO (ou não foi possível ler o ID novo).' -ForegroundColor Red
+Write-Host ''
+Write-Host '   Para voltar ao RustDesk comum com o ID antigo:' -ForegroundColor Red
+Write-Host "   1. Desinstale o ${NomeNovo}: `"$exeNovo`" --uninstall" -ForegroundColor Red
+Write-Host "   2. A config do RustDesk comum continua em $($Pastas[0].Antiga) (o desinstalador não apaga)." -ForegroundColor Red
+Write-Host "      Se faltar algo, copie de volta do backup: $script:Backup\servico-$NomeAntigo -> $($Pastas[0].Antiga)" -ForegroundColor Red
+Write-Host "      e $script:Backup\usuario-$NomeAntigo -> $($Pastas[1].Antiga)" -ForegroundColor Red
+Write-Host '   3. Reinstale o RustDesk comum pelo instalador F5 de hoje (instalar-rustdesk.ps1 do sistema_F5).' -ForegroundColor Red
+Write-Host "   Backup e log: $script:Backup" -ForegroundColor Yellow
+try { Stop-Transcript | Out-Null } catch {}
+exit 2

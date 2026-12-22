@@ -56,3 +56,5 @@ vcpkg_installed
 flutter/lib/generated_plugin_registrant.dart
 libsciter.dylib
 flutter/web/
+# F5: os arquivos da marca (f5/marca/) entram no repositório
+!f5/marca/*.png

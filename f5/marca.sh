@@ -1,0 +1,679 @@
+#!/usr/bin/env bash
+# f5/marca.sh: aplica a marca F5AcessoRemoto sobre o código da tag do RustDesk.
+#
+# Uso (na raiz do repositório, com o submódulo libs/hbb_common presente):
+#     bash f5/marca.sh
+#
+# - Aplica tudo, para as três plataformas (Windows, Linux e macOS): o mesmo script roda nos
+#   três workflows f5-*.yml, antes do build.
+# - Cada troca confere que o trecho original existe (na quantidade esperada) e que a troca
+#   aconteceu. Se não achar, para com erro. Nada é trocado em silêncio.
+# - Rodar de novo é seguro: o que já foi trocado aparece como "já aplicado".
+# - Os ícones e as logos vêm de f5/marca/ (ver f5/marca/LEIA-ME.md). Para testar com outra
+#   pasta: F5_MARCA_DIR=/caminho bash f5/marca.sh
+#
+# Precisa de: bash, perl, cmp, base64 (o Git Bash do Windows e os runners do GitHub têm).
+set -euo pipefail
+
+RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$RAIZ"
+MARCA="${F5_MARCA_DIR:-$RAIZ/f5/marca}"
+
+# ---------------------------------------------------------------------------------------------
+# Valores da F5 (decisões do Pedro, 22/12/2026)
+# ---------------------------------------------------------------------------------------------
+NOME="F5AcessoRemoto"                 # nome do programa: sem espaço e sem acento
+NOME_MIN="f5acessoremoto"             # Linux: pacote, binário, serviço, .desktop, PAM
+EMPRESA="F5 Soluções em TI"           # metadados (pode ter acento)
+SERVIDOR="remoto.f5solucoesemti.com"  # ID e relay, portas padrão 21116/21117
+API="https://remoto.f5solucoesemti.com"
+# Chave PÚBLICA do hbbs, a mesma do instalador F5 (sistema_F5/deploy/client/instalar-rustdesk.ps1,
+# conferida contra o hbbs em 04/10/2026). Pública: não é segredo. Nenhuma chave privada passa aqui.
+CHAVE_PUBLICA="Al8OYTdFhKMT06bBNsSSi6h07qEfutit+Z+g2DHmoqQ="
+BUNDLE_ID="com.f5solucoesemti.acessoremoto"
+AZUL_CLARO="324788"                   # azul F5 no tema claro
+AZUL_ESCURO="3B54A0"                  # azul F5 no tema escuro (e onde a interface tem uma cor só)
+COPYRIGHT="Copyright © 2026 $EMPRESA. Baseado no RustDesk, © Purslane Tech Pte. Ltd. (AGPL-3.0)."
+
+# ---------------------------------------------------------------------------------------------
+# Ferramentas
+# ---------------------------------------------------------------------------------------------
+GRUPO=""
+APLICADAS=0
+JA_APLICADAS=0
+RESUMO=()
+
+falha() {
+    echo "" >&2
+    echo "ERRO [$GRUPO]: $*" >&2
+    echo "Nada foi forçado. Corrija o motivo acima e rode de novo (o que já foi trocado fica como está)." >&2
+    exit 1
+}
+
+secao() {
+    GRUPO="$1"
+    echo ""
+    echo "== $GRUPO"
+}
+
+registrar() { # estado, arquivo, rótulo
+    if [ "$1" = "aplicado" ]; then
+        APLICADAS=$((APLICADAS + 1))
+    else
+        JA_APLICADAS=$((JA_APLICADAS + 1))
+    fi
+    RESUMO+=("$GRUPO|$2|$3|$1")
+    printf '   %-12s %s: %s\n' "$1" "$2" "$3"
+}
+
+# Quantas vezes o texto literal $2 aparece no arquivo $1. Um "\n" no texto aceita LF ou CRLF
+# (o checkout do Windows pode trazer CRLF).
+contar() {
+    F5_TXT="$2" perl -0777 -ne '
+        my $p = quotemeta($ENV{F5_TXT});
+        $p =~ s/\\\n/\\r?\\n/g;
+        my $n = () = /$p/g;
+        print $n;' -- "$1"
+}
+
+contem() { # texto, pedaço
+    case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac
+}
+
+# trocar ROTULO ARQUIVO ORIGINAL NOVO [QUANTIDADE]
+# Troca o texto literal ORIGINAL por NOVO. ORIGINAL tem que aparecer exatamente QUANTIDADE vezes
+# (padrão 1); depois da troca, NOVO tem que aparecer e ORIGINAL não (a menos que NOVO o contenha).
+trocar() {
+    local rot="$1" arq="$2" de="$3" para="$4" n="${5:-1}"
+    [ -f "$arq" ] || falha "$arq não existe ($rot)"
+    local n_de n_para
+    n_de=$(contar "$arq" "$de")
+    n_para=$(contar "$arq" "$para")
+    if [ "$n_para" -ge "$n" ] && { [ "$n_de" -eq 0 ] || contem "$para" "$de"; }; then
+        registrar "já aplicado" "$arq" "$rot"
+        return 0
+    fi
+    [ "$n_de" -eq "$n" ] || falha "$arq: esperava $n ocorrência(s) do trecho original e achei $n_de ($rot). Trecho: $de"
+    F5_DE="$de" F5_PARA="$para" perl -0777 -i -pe '
+        my $p = quotemeta($ENV{F5_DE});
+        $p =~ s/\\\n/\\r?\\n/g;
+        my $r = $ENV{F5_PARA};
+        s/$p/$r/g;' -- "$arq"
+    local d_de d_para
+    d_de=$(contar "$arq" "$de")
+    d_para=$(contar "$arq" "$para")
+    [ "$d_para" -ge "$n" ] || falha "$arq: a troca não aconteceu ($rot)"
+    if ! contem "$para" "$de"; then
+        [ "$d_de" -eq 0 ] || falha "$arq: o trecho original continua lá depois da troca ($rot)"
+    fi
+    registrar "aplicado" "$arq" "$rot"
+}
+
+# Troca de nome em massa, para os arquivos de empacotamento do Linux: "rustdesk" vira
+# "f5acessoremoto" e "RustDesk" vira "F5AcessoRemoto". Ficam como estão: "librustdesk" e
+# "liblibrustdesk" (a biblioteca do Rust não muda de nome), endereços "github.com/rustdesk...",
+# "rustdesk.com" e "rustdesk-org", e o crédito "baseado no RustDesk" das descrições.
+# Com INICIO/FIM, só no trecho entre os dois textos.
+PERL_RENOMEAR='
+    sub ren {
+        my $t = shift;
+        $t =~ s{(?<!lib)(?<!github\.com/)(?<!github\.com/rustdesk/)rustdesk(?!\.com)(?!-org)}{f5acessoremoto}g;
+        $t =~ s{(?<!lib)(?<!github\.com/)(?<!github\.com/rustdesk/)(?<!baseado no )RustDesk(?!\.com)}{F5AcessoRemoto}g;
+        return $t;
+    }
+    sub sobra {
+        my $t = shift;
+        my $n = () = $t =~ m{(?<!lib)(?<!github\.com/)(?<!github\.com/rustdesk/)(?<!baseado no )rustdesk(?!\.com)(?!-org)}gi;
+        return $n;
+    }
+    sub trecho {
+        my ($t, $ini, $fim) = @_;
+        return (0, length($t)) if $ini eq "";
+        my $i = index($t, $ini);
+        die "INICIO não encontrado\n" if $i < 0;
+        my $j = index($t, $fim, $i + length($ini));
+        die "FIM não encontrado\n" if $j < 0;
+        return ($i, $j - $i);
+    }
+'
+
+renomear() { # ROTULO ARQUIVO [INICIO FIM]
+    local rot="$1" arq="$2" ini="${3:-}" fim="${4:-}"
+    [ -f "$arq" ] || falha "$arq não existe ($rot)"
+    local antes
+    antes=$(F5_INI="$ini" F5_FIM="$fim" perl -0777 -ne "$PERL_RENOMEAR"'
+        my ($i, $l) = trecho($_, $ENV{F5_INI}, $ENV{F5_FIM});
+        print sobra(substr($_, $i, $l));' -- "$arq") || falha "$arq: trecho não encontrado ($rot)"
+    if [ "$antes" -eq 0 ]; then
+        if [ "$(contar "$arq" "$NOME_MIN")" -gt 0 ] || [ "$(contar "$arq" "$NOME")" -gt 0 ]; then
+            registrar "já aplicado" "$arq" "$rot"
+            return 0
+        fi
+        falha "$arq: não achei nenhum \"rustdesk\" para trocar ($rot)"
+    fi
+    F5_INI="$ini" F5_FIM="$fim" perl -0777 -i -pe "$PERL_RENOMEAR"'
+        my ($i, $l) = trecho($_, $ENV{F5_INI}, $ENV{F5_FIM});
+        substr($_, $i, $l) = ren(substr($_, $i, $l));' -- "$arq"
+    local depois
+    depois=$(F5_INI="$ini" F5_FIM="$fim" perl -0777 -ne "$PERL_RENOMEAR"'
+        my ($i, $l) = trecho($_, $ENV{F5_INI}, $ENV{F5_FIM});
+        print sobra(substr($_, $i, $l));' -- "$arq")
+    [ "$depois" -eq 0 ] || falha "$arq: ainda sobrou \"rustdesk\" depois da troca ($rot)"
+    registrar "aplicado" "$arq" "$rot ($antes ocorrência(s))"
+}
+
+# derivar ROTULO ORIGINAL NOVO: cria NOVO a partir de ORIGINAL, com a troca de nome do Linux.
+# O ORIGINAL fica onde está (os arquivos do RustDesk não são apagados).
+derivar() {
+    local rot="$1" orig="$2" novo="$3"
+    [ -f "$orig" ] || falha "$orig não existe ($rot)"
+    local tmp
+    tmp="$(mktemp)"
+    perl -0777 -pe "$PERL_RENOMEAR"'$_ = ren($_);' -- "$orig" > "$tmp"
+    local sobra
+    sobra=$(perl -0777 -ne "$PERL_RENOMEAR"'print sobra($_);' -- "$tmp")
+    [ "$sobra" -eq 0 ] || { rm -f "$tmp"; falha "$novo: ainda sobrou \"rustdesk\" ($rot)"; }
+    instalar_arquivo "$rot" "$tmp" "$novo" novo
+    rm -f "$tmp"
+}
+
+# instalar_arquivo ROTULO ORIGEM DESTINO substitui|novo
+#   substitui: DESTINO tem que existir no código da tag (é um arquivo do RustDesk sendo trocado).
+#   novo:      DESTINO não existe na tag (arquivo novo da F5).
+instalar_arquivo() {
+    local rot="$1" src="$2" dst="$3" modo="$4"
+    [ -f "$src" ] || falha "origem $src não existe ($rot)"
+    if [ -f "$dst" ] && cmp -s "$src" "$dst"; then
+        registrar "já aplicado" "$dst" "$rot"
+        return 0
+    fi
+    if [ "$modo" = "substitui" ] && [ ! -f "$dst" ]; then
+        falha "$dst não existe: era para substituir um arquivo do RustDesk ($rot)"
+    fi
+    if [ "$modo" = "novo" ] && [ -e "$dst" ]; then
+        falha "$dst já existe e é diferente do esperado ($rot)"
+    fi
+    mkdir -p "$(dirname "$dst")"
+    cp -f "$src" "$dst"
+    cmp -s "$src" "$dst" || falha "$dst: a cópia não confere ($rot)"
+    registrar "aplicado" "$dst" "$rot"
+}
+
+# Tamanho de um PNG (LxA), lido do cabeçalho IHDR. Falha se não for PNG.
+png_tamanho() {
+    perl -e '
+        open(my $f, "<:raw", $ARGV[0]) or die "não abre $ARGV[0]\n";
+        read($f, my $h, 24) == 24 or die "curto demais: $ARGV[0]\n";
+        substr($h, 0, 8) eq "\x89PNG\r\n\x1a\n" or die "não é PNG: $ARGV[0]\n";
+        my ($w, $a) = unpack("NN", substr($h, 16, 8));
+        print "${w}x${a}";' "$1"
+}
+
+# SVG que embute um PNG (para os lugares que pedem SVG: flutter/assets/icon.svg e o ícone
+# "scalable" do Linux).
+gerar_svg() { # PNG SAIDA
+    local png="$1" out="$2" tam w a
+    tam=$(png_tamanho "$png")
+    w="${tam%x*}"
+    a="${tam#*x}"
+    {
+        printf '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="%s" height="%s" viewBox="0 0 %s %s">' "$w" "$a" "$w" "$a"
+        printf '<image width="%s" height="%s" xlink:href="data:image/png;base64,' "$w" "$a"
+        base64 < "$png" | tr -d '\r\n'
+        printf '"/></svg>\n'
+    } > "$out"
+}
+
+# .icns do macOS montado a partir dos PNG (entradas PNG: ic11=32, ic12=64, ic07=128, ic08=256,
+# ic13=256, ic09=512, ic14=512, ic10=1024). É o mesmo formato que o iconutil gera, montado em
+# perl para dar o mesmo resultado em qualquer sistema (e poder ser conferido no Windows).
+gerar_icns() { # SAIDA
+    perl -e '
+        my $out = shift;
+        my $corpo = "";
+        while (@ARGV) {
+            my ($tipo, $arq) = splice(@ARGV, 0, 2);
+            open(my $f, "<:raw", $arq) or die "não abre $arq\n";
+            local $/;
+            my $d = <$f>;
+            $corpo .= $tipo . pack("N", length($d) + 8) . $d;
+        }
+        open(my $o, ">:raw", $out) or die "não grava $out\n";
+        print $o "icns", pack("N", length($corpo) + 8), $corpo;' "$1" \
+        ic11 "$MARCA/icone-32.png" \
+        ic12 "$MARCA/icone-64.png" \
+        ic07 "$MARCA/icone-128.png" \
+        ic08 "$MARCA/icone-256.png" \
+        ic13 "$MARCA/icone-256.png" \
+        ic09 "$MARCA/icone-512.png" \
+        ic14 "$MARCA/icone-512.png" \
+        ic10 "$MARCA/icone-1024.png"
+}
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+# ---------------------------------------------------------------------------------------------
+# Antes de trocar qualquer coisa: o código e os arquivos da marca estão no lugar?
+# ---------------------------------------------------------------------------------------------
+secao "Conferência inicial"
+[ -f Cargo.toml ] || falha "rode na raiz do repositório rustdesk-f5"
+[ -f libs/hbb_common/src/config.rs ] || falha "falta o submódulo: git submodule update --init libs/hbb_common"
+grep -q '^version = "1.4.9"' Cargo.toml || falha "este script foi conferido contra a tag 1.4.9; Cargo.toml tem outra versão (ver CLAUDE.md: como subir de versão)"
+command -v perl >/dev/null || falha "precisa de perl"
+command -v cmp >/dev/null || falha "precisa de cmp"
+command -v base64 >/dev/null || falha "precisa de base64"
+
+faltam=""
+confere_png() { # arquivo, tamanho esperado (vazio = qualquer)
+    local arq="$MARCA/$1" esperado="$2" tam
+    if [ ! -f "$arq" ]; then
+        faltam="$faltam\n  - $1${esperado:+ (PNG $esperado)}"
+        return 0
+    fi
+    tam=$(png_tamanho "$arq") || falha "$arq não é um PNG válido"
+    if [ -n "$esperado" ] && [ "$tam" != "$esperado" ]; then
+        falha "$arq tem $tam; precisa ter $esperado"
+    fi
+}
+for t in 32 64 128 256 512 1024; do
+    confere_png "icone-$t.png" "${t}x${t}"
+done
+confere_png "logo-tema-claro.png" ""
+confere_png "logo-tema-escuro.png" ""
+if [ ! -f "$MARCA/icone.ico" ]; then
+    faltam="$faltam\n  - icone.ico (ícone do Windows, com 16 a 256 px)"
+elif [ "$(head -c 4 "$MARCA/icone.ico" | od -An -tx1 | tr -d ' \n')" != "00000100" ]; then
+    falha "$MARCA/icone.ico não é um arquivo .ico"
+fi
+if [ -n "$faltam" ]; then
+    falha "faltam arquivos da marca em $MARCA (ver f5/marca/LEIA-ME.md):$(printf "$faltam")"
+fi
+echo "   ok: código da 1.4.9 e arquivos da marca em $MARCA"
+
+# =============================================================================================
+# COMUM (as três plataformas)
+# =============================================================================================
+secao "Comum: nome e servidor"
+CFG=libs/hbb_common/src/config.rs
+trocar "nome do programa (APP_NAME)" "$CFG" \
+    'pub static ref APP_NAME: RwLock<String> = RwLock::new("RustDesk".to_owned());' \
+    "pub static ref APP_NAME: RwLock<String> = RwLock::new(\"$NOME\".to_owned());"
+trocar "servidor de ID/relay padrão" "$CFG" \
+    'pub const RENDEZVOUS_SERVERS: &[&str] = &["rs-ny.rustdesk.com"];' \
+    "pub const RENDEZVOUS_SERVERS: &[&str] = &[\"$SERVIDOR\"];"
+trocar "chave pública padrão do servidor (RS_PUB_KEY)" "$CFG" \
+    'pub const RS_PUB_KEY: &str = "OeVuKk5nlHiXp+APNn0Y3pC1Iwpwn44JGqrQCsWqmBw=";' \
+    "pub const RS_PUB_KEY: &str = \"$CHAVE_PUBLICA\";"
+trocar "API padrão" src/common.rs \
+    '    "https://admin.rustdesk.com".to_owned()' \
+    "    \"$API\".to_owned()"
+
+secao "Comum: atualização desligada no código"
+# check_software_update: o aviso de versão nova (consulta api.rustdesk.com).
+trocar "check_software_update não faz nada" src/common.rs \
+    'pub fn check_software_update() {' \
+    '#[allow(unreachable_code)]
+pub fn check_software_update() {
+    // F5AcessoRemoto (f5/marca.sh): não procura versão nova no rustdesk.com.
+    return;'
+# do_check_software_update: quem de fato consulta api.rustdesk.com. O atualizador automático
+# (updater.rs) chama esta função direto, sem passar pela trava de "cliente personalizado".
+trocar "do_check_software_update não consulta nada" src/common.rs \
+    'pub async fn do_check_software_update() -> hbb_common::ResultType<()> {' \
+    '#[allow(unreachable_code)]
+pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
+    // F5AcessoRemoto (f5/marca.sh): não consulta api.rustdesk.com; nunca há "versão nova".
+    *SOFTWARE_UPDATE_URL.lock().unwrap() = "".to_string();
+    return Ok(());'
+# updater.rs: o atualizador automático, que baixaria e instalaria o RustDesk oficial.
+trocar "atualizador automático não inicia" src/updater.rs \
+    'pub fn start_auto_update() {' \
+    '#[allow(unreachable_code)]
+pub fn start_auto_update() {
+    // F5AcessoRemoto (f5/marca.sh): sem atualizador automático (trocaria o cliente da F5
+    // pelo RustDesk oficial).
+    return;'
+trocar "atualizador nunca baixa nem instala" src/updater.rs \
+    'fn check_update(manually: bool) -> ResultType<()> {' \
+    '#[allow(unreachable_code, unused_variables)]
+fn check_update(manually: bool) -> ResultType<()> {
+    // F5AcessoRemoto (f5/marca.sh): nunca baixa nem instala versão nova.
+    return Ok(());'
+# Interface: o cartão "nova versão" com o botão de baixar do rustdesk.com e o link de changelog.
+HOME_DART=flutter/lib/desktop/pages/desktop_home_page.dart
+trocar "interface: sem cartão de versão nova" "$HOME_DART" \
+    '  Widget buildHelpCards(String updateUrl) {' \
+    '  Widget buildHelpCards(String updateUrl) {
+    updateUrl = ""; // F5AcessoRemoto (f5/marca.sh): sem aviso de versão nova'
+trocar "interface: sem link de download do rustdesk.com" "$HOME_DART" \
+    "Uri.parse('https://rustdesk.com/download')" \
+    "Uri.parse('' /* F5AcessoRemoto: sem download do rustdesk.com */)"
+trocar "interface: sem link de changelog do RustDesk" "$HOME_DART" \
+    "'https://github.com/rustdesk/rustdesk/releases/tag/\${bind.mainGetNewVersion()}'" \
+    "'' /* F5AcessoRemoto: sem changelog do RustDesk */"
+
+secao "Comum: textos (src/lang/*.rs)"
+# Troca "RustDesk" por "F5AcessoRemoto" só nos textos traduzidos (o segundo campo de cada par).
+# As chaves ficam como estão: a interface procura a tradução pela chave original. Ficam de fora
+# "powered_by_me" (crédito ao RustDesk) e "upgrade_rustdesk_server_pro*" (nome de produto), que o
+# próprio src/lang.rs também não troca.
+PERL_IDIOMA='
+    sub troca_valor {
+        my ($pre, $chave, $valor, $fim) = @_;
+        return $pre . $valor . $fim
+            if $chave eq "powered_by_me" || $chave =~ /^upgrade_rustdesk_server_pro/;
+        $valor =~ s/RustDesk/F5AcessoRemoto/g;
+        return $pre . $valor . $fim;
+    }
+    sub conta_valor {
+        my ($chave, $valor) = @_;
+        return 0 if $chave eq "powered_by_me" || $chave =~ /^upgrade_rustdesk_server_pro/;
+        my $n = () = $valor =~ /RustDesk/g;
+        return $n;
+    }
+    our $RE = qr/^(\s*\("((?:[^"\\]|\\.)*)",\s*")((?:[^"\\]|\\.)*)(")/m;
+'
+idioma_total=0
+idioma_arquivos=0
+for arq in src/lang/*.rs; do
+    antes=$(perl -0777 -ne "$PERL_IDIOMA"'
+        my $n = 0;
+        while (/^(\s*\("((?:[^"\\]|\\.)*)",\s*")((?:[^"\\]|\\.)*)(")/mg) { $n += conta_valor($2, $3); }
+        print $n;' -- "$arq")
+    [ "$antes" -eq 0 ] && continue
+    perl -0777 -i -pe "$PERL_IDIOMA"'
+        s/^(\s*\("((?:[^"\\]|\\.)*)",\s*")((?:[^"\\]|\\.)*)(")/troca_valor($1, $2, $3, $4)/mge;' -- "$arq"
+    depois=$(perl -0777 -ne "$PERL_IDIOMA"'
+        my $n = 0;
+        while (/^(\s*\("((?:[^"\\]|\\.)*)",\s*")((?:[^"\\]|\\.)*)(")/mg) { $n += conta_valor($2, $3); }
+        print $n;' -- "$arq")
+    [ "$depois" -eq 0 ] || falha "$arq: sobrou \"RustDesk\" em texto traduzido"
+    idioma_total=$((idioma_total + antes))
+    idioma_arquivos=$((idioma_arquivos + 1))
+done
+if [ "$idioma_total" -gt 0 ]; then
+    registrar "aplicado" "src/lang/*.rs" "\"RustDesk\" -> \"$NOME\" em $idioma_total texto(s) de $idioma_arquivos arquivo(s)"
+elif [ "$(contar src/lang/ptbr.rs "$NOME")" -gt 0 ]; then
+    registrar "já aplicado" "src/lang/*.rs" "\"RustDesk\" -> \"$NOME\" nos textos"
+else
+    falha "src/lang: não achei nenhum \"RustDesk\" nos textos traduzidos"
+fi
+
+secao "Comum: cor de destaque (azul F5)"
+# A 1.4.9 tem uma cor de destaque só (constante MyTheme.accent, usada nos dois temas): vai o
+# azul do tema escuro, #3B54A0. O ColorScheme é por tema, então lá vai #324788 no claro.
+COMMON_DART=flutter/lib/common.dart
+trocar "MyTheme.accent" "$COMMON_DART" \
+    'static const Color accent = Color(0xFF0071FF);' \
+    "static const Color accent = Color(0xFF$AZUL_ESCURO);"
+trocar "MyTheme.accent50" "$COMMON_DART" \
+    'static const Color accent50 = Color(0x770071FF);' \
+    "static const Color accent50 = Color(0x77$AZUL_ESCURO);"
+trocar "MyTheme.accent80" "$COMMON_DART" \
+    'static const Color accent80 = Color(0xAA0071FF);' \
+    "static const Color accent80 = Color(0xAA$AZUL_ESCURO);"
+trocar "MyTheme.button" "$COMMON_DART" \
+    'static const Color button = Color(0xFF2C8CFF);' \
+    "static const Color button = Color(0xFF$AZUL_ESCURO);"
+trocar "cor dos avisos (info)" "$COMMON_DART" \
+    '  return Color(0xFF2C8CFF);' \
+    "  return Color(0xFF$AZUL_ESCURO);"
+trocar "ColorScheme do tema claro" "$COMMON_DART" \
+    'primary: Colors.blue, secondary: accent, background: grayBg),' \
+    "primary: Color(0xFF$AZUL_CLARO), secondary: accent, background: grayBg),"
+trocar "ColorScheme do tema escuro" "$COMMON_DART" \
+    'ColorScheme.dark(
+      primary: Colors.blue,' \
+    "ColorScheme.dark(
+      primary: Color(0xFF$AZUL_ESCURO),"
+trocar "faixa do Sobre (configurações)" flutter/lib/desktop/pages/desktop_setting_page.dart \
+    'decoration: const BoxDecoration(color: Color(0xFF2c8cff)),' \
+    "decoration: const BoxDecoration(color: Color(0xFF$AZUL_ESCURO)),"
+trocar "degradê da janela de conexão recebida" flutter/lib/desktop/pages/server_page.dart \
+    '            Color(0xff00bfe1),
+            Color(0xff0071ff),' \
+    "            Color(0xFF$AZUL_ESCURO),
+            Color(0xFF$AZUL_CLARO),"
+
+secao "Comum: logo e ícone da interface (flutter/assets)"
+# A interface (common.dart, _Logo) procura assets/logo_light.png no tema claro e
+# assets/logo_dark.png no tema escuro, e mostra na coluna da esquerda (cliente personalizado).
+#   logo_light.png = logo para fundo claro (nome da F5 em letra escura)
+#   logo_dark.png  = logo para fundo escuro (nome da F5 em letra clara)
+instalar_arquivo "logo do tema claro" "$MARCA/logo-tema-claro.png" flutter/assets/logo_light.png novo
+instalar_arquivo "logo do tema escuro" "$MARCA/logo-tema-escuro.png" flutter/assets/logo_dark.png novo
+# loadIcon() usa assets/icon.png e, se faltar, assets/icon.svg.
+instalar_arquivo "ícone da interface (PNG)" "$MARCA/icone-256.png" flutter/assets/icon.png novo
+gerar_svg "$MARCA/icone-256.png" "$TMP_DIR/icon.svg"
+instalar_arquivo "ícone da interface (SVG com o PNG embutido)" "$TMP_DIR/icon.svg" flutter/assets/icon.svg substitui
+# Windows, cliente personalizado: atalhos e registro usam data/flutter_assets/assets/icon.ico.
+instalar_arquivo "ícone dos atalhos (Windows)" "$MARCA/icone.ico" flutter/assets/icon.ico novo
+
+secao "Comum: ícones em res/ (usados por Windows, Linux e macOS)"
+instalar_arquivo "ícone 32x32" "$MARCA/icone-32.png" res/32x32.png substitui
+instalar_arquivo "ícone 64x64" "$MARCA/icone-64.png" res/64x64.png substitui
+instalar_arquivo "ícone 128x128" "$MARCA/icone-128.png" res/128x128.png substitui
+instalar_arquivo "ícone 256x256 (128x128@2x)" "$MARCA/icone-256.png" res/128x128@2x.png substitui
+instalar_arquivo "ícone 1024x1024 (icon.png)" "$MARCA/icone-1024.png" res/icon.png substitui
+
+# =============================================================================================
+# WINDOWS
+# =============================================================================================
+secao "Windows: metadados"
+trocar "Cargo.toml: description" Cargo.toml \
+    'description = "RustDesk Remote Desktop"' \
+    "description = \"$NOME\""
+trocar "Cargo.toml: LegalCopyright" Cargo.toml \
+    'LegalCopyright = "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved."' \
+    "LegalCopyright = \"$COPYRIGHT\""
+trocar "Cargo.toml: ProductName e CompanyName" Cargo.toml \
+    'ProductName = "RustDesk"' \
+    "ProductName = \"$NOME\"
+CompanyName = \"$EMPRESA\""
+trocar "Cargo.toml: FileDescription" Cargo.toml \
+    'FileDescription = "RustDesk Remote Desktop"' \
+    "FileDescription = \"$NOME\""
+trocar "Cargo.toml: OriginalFilename" Cargo.toml \
+    'OriginalFilename = "rustdesk.exe"' \
+    "OriginalFilename = \"$NOME.exe\""
+
+PORT_TOML=libs/portable/Cargo.toml
+trocar "portable: description" "$PORT_TOML" \
+    'description = "RustDesk Remote Desktop"' \
+    "description = \"$NOME\""
+trocar "portable: LegalCopyright" "$PORT_TOML" \
+    'LegalCopyright = "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved."' \
+    "LegalCopyright = \"$COPYRIGHT\""
+trocar "portable: ProductName e CompanyName" "$PORT_TOML" \
+    'ProductName = "RustDesk"' \
+    "ProductName = \"$NOME\"
+CompanyName = \"$EMPRESA\""
+trocar "portable: OriginalFilename" "$PORT_TOML" \
+    'OriginalFilename = "rustdesk.exe"' \
+    "OriginalFilename = \"$NOME.exe\""
+trocar "portable: FileDescription" "$PORT_TOML" \
+    'FileDescription = "RustDesk Remote Desktop"' \
+    "FileDescription = \"$NOME\""
+trocar "portable: pasta de extração (APP_PREFIX)" libs/portable/src/main.rs \
+    'const APP_PREFIX: &str = "rustdesk";' \
+    "const APP_PREFIX: &str = \"$NOME\";"
+
+RC=flutter/windows/runner/Runner.rc
+trocar "Runner.rc: CompanyName" "$RC" \
+    'VALUE "CompanyName", "Purslane Tech Pte. Ltd." "\0"' \
+    "VALUE \"CompanyName\", \"$EMPRESA\" \"\\0\""
+trocar "Runner.rc: FileDescription" "$RC" \
+    'VALUE "FileDescription", "RustDesk Remote Desktop" "\0"' \
+    "VALUE \"FileDescription\", \"$NOME\" \"\\0\""
+trocar "Runner.rc: InternalName" "$RC" \
+    'VALUE "InternalName", "rustdesk" "\0"' \
+    "VALUE \"InternalName\", \"$NOME\" \"\\0\""
+trocar "Runner.rc: LegalCopyright" "$RC" \
+    'VALUE "LegalCopyright", "Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved." "\0"' \
+    "VALUE \"LegalCopyright\", \"$COPYRIGHT\" \"\\0\""
+trocar "Runner.rc: OriginalFilename" "$RC" \
+    'VALUE "OriginalFilename", "rustdesk.exe" "\0"' \
+    "VALUE \"OriginalFilename\", \"$NOME.exe\" \"\\0\""
+trocar "Runner.rc: ProductName" "$RC" \
+    'VALUE "ProductName", "RustDesk" "\0"' \
+    "VALUE \"ProductName\", \"$NOME\" \"\\0\""
+# O executável do Flutter sai como F5AcessoRemoto.exe (o MSI procura <nome do app>.exe e o
+# instalador do RustDesk instala o programa com esse nome).
+trocar "nome do executável (CMake)" flutter/windows/CMakeLists.txt \
+    'set(BINARY_NAME "rustdesk")' \
+    "set(BINARY_NAME \"$NOME\")"
+
+# MSI: o res/msi/preprocess.py já troca o nome no produto, nas telas e no License.rtf, e tira o
+# UpgradeCode do nome; aqui mudam os padrões dele, para o workflow chamar igual ao oficial.
+trocar "MSI: nome do produto (padrão do preprocess.py)" res/msi/preprocess.py \
+    '"--app-name", type=str, default="RustDesk", help="The app name."' \
+    "\"--app-name\", type=str, default=\"$NOME\", help=\"The app name.\""
+trocar "MSI: fabricante (padrão do preprocess.py)" res/msi/preprocess.py \
+    'default="Purslane Tech Pte. Ltd.",' \
+    "default=\"$EMPRESA\","
+
+secao "Windows: ícones"
+instalar_arquivo "ícone do programa (res/icon.ico: exe do Rust, MSI e instalador)" "$MARCA/icone.ico" res/icon.ico substitui
+instalar_arquivo "ícone da bandeja (res/tray-icon.ico)" "$MARCA/icone.ico" res/tray-icon.ico substitui
+instalar_arquivo "ícone do executável (app_icon.ico)" "$MARCA/icone.ico" flutter/windows/runner/resources/app_icon.ico substitui
+
+# =============================================================================================
+# LINUX
+# =============================================================================================
+# No Linux o próprio programa procura tudo pelo nome em minúsculas: o serviço
+# ("systemctl enable f5acessoremoto"), os processos ("f5acessoremoto --server"),
+# /etc/f5acessoremoto/xorg.conf, /etc/pam.d/f5acessoremoto e ~/.config/f5acessoremoto.
+# Por isso o pacote inteiro muda de nome, não só o .desktop.
+secao "Linux: binário e janela"
+trocar "nome do binário (CMake)" flutter/linux/CMakeLists.txt \
+    'set(BINARY_NAME "rustdesk")' \
+    "set(BINARY_NAME \"$NOME_MIN\")"
+trocar "application-id do GTK" flutter/linux/CMakeLists.txt \
+    'set(APPLICATION_ID "com.carriez.flutter_hbb")' \
+    "set(APPLICATION_ID \"$BUNDLE_ID\")"
+trocar "ícone da janela" flutter/linux/my_application.cc \
+    'gtk_icon_theme_load_icon(theme, "rustdesk",' \
+    "gtk_icon_theme_load_icon(theme, \"$NOME_MIN\","
+trocar "título da janela (barra GTK)" flutter/linux/my_application.cc \
+    'gtk_header_bar_set_title(header_bar, "rustdesk");' \
+    "gtk_header_bar_set_title(header_bar, \"$NOME\");"
+trocar "título da janela" flutter/linux/my_application.cc \
+    'gtk_window_set_title(window, "rustdesk");' \
+    "gtk_window_set_title(window, \"$NOME\");"
+
+secao "Linux: pacote deb (build.py)"
+trocar "deb: nome do pacote" build.py \
+    'content = """Package: rustdesk' \
+    "content = \"\"\"Package: $NOME_MIN"
+trocar "deb: mantenedor" build.py \
+    'Maintainer: rustdesk <info@rustdesk.com>' \
+    "Maintainer: $EMPRESA"
+trocar "deb: página" build.py \
+    'Homepage: https://rustdesk.com' \
+    "Homepage: $API"
+trocar "deb: descrição" build.py \
+    'Description: A remote control software.' \
+    "Description: $NOME - acesso remoto da $EMPRESA (baseado no RustDesk)."
+renomear "deb: pastas, serviço, ícones, .desktop e PAM (build_flutter_deb)" build.py \
+    'def build_flutter_deb(' 'def build_deb_from_folder('
+
+secao "Linux: arquivos do pacote (novos, com o nome F5; os do RustDesk ficam)"
+derivar "serviço systemd" res/rustdesk.service "res/$NOME_MIN.service"
+derivar "atalho (.desktop)" res/rustdesk.desktop "res/$NOME_MIN.desktop"
+derivar "atalho dos links $NOME_MIN:// (.desktop)" res/rustdesk-link.desktop "res/$NOME_MIN-link.desktop"
+derivar "PAM" res/pam.d/rustdesk.debian "res/pam.d/$NOME_MIN.debian"
+renomear "deb: preinst" res/DEBIAN/preinst
+renomear "deb: postinst" res/DEBIAN/postinst
+renomear "deb: prerm" res/DEBIAN/prerm
+renomear "deb: postrm" res/DEBIAN/postrm
+
+secao "Linux: pacote rpm (res/rpm-flutter.spec)"
+SPEC=res/rpm-flutter.spec
+trocar "rpm: página" "$SPEC" \
+    'URL:        https://rustdesk.com' \
+    "URL:        $API"
+trocar "rpm: fornecedor" "$SPEC" \
+    'Vendor:     rustdesk <info@rustdesk.com>' \
+    "Vendor:     $EMPRESA"
+trocar "rpm: descrição" "$SPEC" \
+    'The best open-source remote desktop client software, written in Rust.' \
+    "$NOME - acesso remoto da $EMPRESA (baseado no RustDesk)."
+renomear "rpm: nome, pastas, serviço e .desktop" "$SPEC"
+
+secao "Linux: AppImage"
+renomear "AppImage: nome, ícones e executável" appimage/AppImageBuilder-x86_64.yml
+
+secao "Linux: ícone escalável"
+gerar_svg "$MARCA/icone-512.png" "$TMP_DIR/scalable.svg"
+instalar_arquivo "ícone escalável (SVG com o PNG embutido)" "$TMP_DIR/scalable.svg" res/scalable.svg substitui
+
+# =============================================================================================
+# macOS
+# =============================================================================================
+secao "macOS: nome e identificador"
+XCCONFIG=flutter/macos/Runner/Configs/AppInfo.xcconfig
+trocar "nome do app (F5AcessoRemoto.app)" "$XCCONFIG" \
+    'PRODUCT_NAME = RustDesk' \
+    "PRODUCT_NAME = $NOME"
+trocar "identificador (xcconfig)" "$XCCONFIG" \
+    'PRODUCT_BUNDLE_IDENTIFIER = com.carriez.flutterHbb' \
+    "PRODUCT_BUNDLE_IDENTIFIER = $BUNDLE_ID"
+trocar "copyright" "$XCCONFIG" \
+    'PRODUCT_COPYRIGHT = Copyright © 2026 Purslane Tech Pte. Ltd. All rights reserved.' \
+    "PRODUCT_COPYRIGHT = $COPYRIGHT"
+# O projeto do Xcode fixa o identificador no alvo Runner (Debug, Release e Profile) e ganha
+# do xcconfig.
+trocar "identificador (projeto Xcode, 3 configurações)" flutter/macos/Runner.xcodeproj/project.pbxproj \
+    'PRODUCT_BUNDLE_IDENTIFIER = com.carriez.rustdesk;' \
+    "PRODUCT_BUNDLE_IDENTIFIER = $BUNDLE_ID;" 3
+PLIST=flutter/macos/Runner/Info.plist
+trocar "CFBundleDisplayName" "$PLIST" \
+    '	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>' \
+    "	<key>CFBundleName</key>
+	<string>\$(PRODUCT_NAME)</string>
+	<key>CFBundleDisplayName</key>
+	<string>$NOME</string>"
+trocar "nome do esquema de link" "$PLIST" \
+    '<string>com.carriez.rustdesk</string>' \
+    "<string>$BUNDLE_ID</string>"
+trocar "esquema de link ($NOME_MIN://)" "$PLIST" \
+    '<string>rustdesk</string>' \
+    "<string>$NOME_MIN</string>"
+trocar "Cargo.toml: nome (bundle)" Cargo.toml \
+    'name = "RustDesk"' \
+    "name = \"$NOME\""
+trocar "Cargo.toml: identificador (bundle)" Cargo.toml \
+    'identifier = "com.carriez.rustdesk"' \
+    "identifier = \"$BUNDLE_ID\""
+renomear "build.py: caminho do .app (build_flutter_dmg)" build.py \
+    'def build_flutter_dmg(' 'def build_flutter_arch_manjaro('
+
+secao "macOS: ícones"
+gerar_icns "$TMP_DIR/AppIcon.icns"
+instalar_arquivo "ícone do app (AppIcon.icns, montado dos PNG)" "$TMP_DIR/AppIcon.icns" flutter/macos/Runner/AppIcon.icns substitui
+instalar_arquivo "ícone do app (mac-icon.png)" "$MARCA/icone-1024.png" res/mac-icon.png substitui
+# Bandeja: o macOS usa a imagem como "template" (só o contorno/transparência conta).
+instalar_arquivo "ícone da bandeja (escuro)" "$MARCA/icone-64.png" res/mac-tray-dark-x2.png substitui
+instalar_arquivo "ícone da bandeja (claro)" "$MARCA/icone-64.png" res/mac-tray-light-x2.png substitui
+
+# =============================================================================================
+# Resumo
+# =============================================================================================
+echo ""
+echo "== Resumo"
+ultimo=""
+for linha in "${RESUMO[@]}"; do
+    IFS='|' read -r g arq rot est <<< "$linha"
+    if [ "$g" != "$ultimo" ]; then
+        echo "  [$g]"
+        ultimo="$g"
+    fi
+    printf '    %-12s %s: %s\n' "$est" "$arq" "$rot"
+done
+echo ""
+echo "Trocas aplicadas agora: $APLICADAS. Já estavam aplicadas: $JA_APLICADAS."
+if [ "$APLICADAS" -eq 0 ]; then
+    echo "A marca F5 já estava aplicada por inteiro."
+fi

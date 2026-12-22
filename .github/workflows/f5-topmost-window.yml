@@ -1,4 +1,7 @@
-name: build RustDeskTempTopMostWindow
+# F5: compila a WindowInjection.dll (RustDeskTempTopMostWindow) que o job do Windows coloca junto
+# do programa. Cópia do .github/workflows/third-party-RustDeskTempTopMostWindow.yml da tag 1.4.9,
+# mesmo repositório e mesmo commit fixado.
+name: F5 - RustDeskTempTopMostWindow (reutilizável)
 
 on:
   workflow_call:
@@ -26,6 +29,9 @@ on:
             required: true
             type: string
             default: 'Windows10'
+
+permissions:
+  contents: read
 
 env:
   project_path: WindowInjection/WindowInjection.vcxproj
