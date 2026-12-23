@@ -80,6 +80,15 @@ contem() { # texto, pedaço
     case "$1" in *"$2"*) return 0 ;; *) return 1 ;; esac
 }
 
+# guardar NOME <<'FIM' ... FIM: guarda o trecho do heredoc na variável NOME, sem o fim de linha
+# do final. O heredoc fica fora de $(...), então aspas e parênteses do trecho não confundem
+# nenhuma versão do bash.
+guardar() {
+    local _trecho
+    _trecho="$(cat)"
+    printf -v "$1" '%s' "$_trecho"
+}
+
 # trocar ROTULO ARQUIVO ORIGINAL NOVO [QUANTIDADE]
 # Troca o texto literal ORIGINAL por NOVO. ORIGINAL tem que aparecer exatamente QUANTIDADE vezes
 # (padrão 1); depois da troca, NOVO tem que aparecer e ORIGINAL não (a menos que NOVO o contenha).
@@ -481,6 +490,108 @@ trocar "Sobre: linha da F5 abaixo da versão" flutter/lib/desktop/pages/desktop_
     "$SOBRE_VERSAO
 $SOBRE_F5"
 
+secao "Comum: links rustdesk:// também abrem o F5AcessoRemoto"
+# O painel da F5 (Conectar, Terminal (admin), a lista) abre os links com rustdesk://, e o
+# navegador não sabe qual programa está instalado. Então o cliente aceita os dois esquemas: o
+# próprio (get_uri_prefix() / mainUriPrefixSync(), que continua f5acessoremoto://) e o rustdesk://.
+# Quem lê o link (urlLinkToCmdArgs, em common.dart) não olha o esquema, só o que vem depois dele:
+# os dois esquemas dão os mesmos comandos (<ID>, connection/new, terminal, terminal-admin,
+# file-transfer...), e as travas de config e password por link ficam como estão nos dois.
+# Por onde o link chega:
+#   - Windows, programa fechado: vem como argumento; o main.dart lê pelo uni_links_desktop
+#     (getInitialLink) e, se não der, pelo handleUriLink(cmdArgs), que compara com o esquema.
+#   - Windows, programa aberto: o main.cpp manda o link para a janela aberta (WM_COPYDATA do
+#     uni_links_desktop), e o listenUniLinks entrega ao handleUriLink (sem comparar o esquema).
+#   - Linux: o core_main.rs manda pelo D-Bus (try_send_by_dbus) e o model.dart recebe em
+#     onUrlSchemeReceived, que compara com o esquema. macOS: o delegate.rs recebe do sistema e
+#     manda pelo IPC até o mesmo onUrlSchemeReceived.
+guardar LINK_RS_VAZIO <<'FIM'
+#[inline]
+pub fn is_empty_uni_link(arg: &str) -> bool {
+    let prefix = crate::get_uri_prefix();
+    if !arg.starts_with(&prefix) {
+        return false;
+    }
+    arg[prefix.len()..].chars().all(|c| c == '/')
+}
+FIM
+guardar LINK_RS_VAZIO_F5 <<'FIM'
+/// F5AcessoRemoto (f5/marca.sh): o painel da F5 abre os links com rustdesk://, e este programa
+/// atende esse esquema também, além do próprio (get_uri_prefix() continua o do programa).
+pub const F5_URI_PREFIX_RUSTDESK: &str = "rustdesk://";
+
+/// F5AcessoRemoto (f5/marca.sh): o que vem depois do esquema, se o texto for um link de um dos
+/// dois esquemas aceitos.
+pub fn f5_uni_link_sem_prefixo(arg: &str) -> Option<&str> {
+    let prefix = crate::get_uri_prefix();
+    if let Some(resto) = arg.strip_prefix(prefix.as_str()) {
+        return Some(resto);
+    }
+    arg.strip_prefix(F5_URI_PREFIX_RUSTDESK)
+}
+
+/// F5AcessoRemoto (f5/marca.sh): o texto é um link de um dos dois esquemas aceitos?
+#[inline]
+pub fn f5_is_uni_link(arg: &str) -> bool {
+    f5_uni_link_sem_prefixo(arg).is_some()
+}
+
+#[inline]
+pub fn is_empty_uni_link(arg: &str) -> bool {
+    // F5AcessoRemoto (f5/marca.sh): vale para os dois esquemas.
+    let Some(resto) = f5_uni_link_sem_prefixo(arg) else {
+        return false;
+    };
+    resto.chars().all(|c| c == '/')
+}
+FIM
+trocar "Rust: link vazio (só abrir o programa) nos dois esquemas" src/common.rs \
+    "$LINK_RS_VAZIO" \
+    "$LINK_RS_VAZIO_F5"
+# Linux: o link que chega como argumento vai pelo D-Bus para o programa aberto.
+trocar "Rust: link por argumento no Linux (D-Bus) nos dois esquemas" src/core_main.rs \
+    '    if args.len() > 0 && args[0].starts_with(&crate::get_uri_prefix()) {' \
+    '    // F5AcessoRemoto (f5/marca.sh): aceita também os links rustdesk://.
+    if args.len() > 0 && crate::common::f5_is_uni_link(&args[0]) {'
+guardar LINK_DART_HANDLE <<'FIM'
+// uri link handler
+bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
+  List<String>? args;
+  if (cmdArgs != null && cmdArgs.isNotEmpty) {
+    args = cmdArgs;
+    // rustdesk <uri link>
+    if (args[0].startsWith(bind.mainUriPrefixSync())) {
+FIM
+guardar LINK_DART_HANDLE_F5 <<'FIM'
+/// F5AcessoRemoto (f5/marca.sh): o painel da F5 abre os links com rustdesk://, e este programa
+/// atende esse esquema também, além do próprio (bind.mainUriPrefixSync() continua o do programa).
+const String kF5UriPrefixRustdesk = 'rustdesk://';
+
+/// F5AcessoRemoto (f5/marca.sh): o texto é um link de um dos dois esquemas aceitos?
+bool f5IsUriLink(String s) =>
+    s.startsWith(bind.mainUriPrefixSync()) || s.startsWith(kF5UriPrefixRustdesk);
+
+// uri link handler
+bool handleUriLink({List<String>? cmdArgs, Uri? uri, String? uriString}) {
+  List<String>? args;
+  if (cmdArgs != null && cmdArgs.isNotEmpty) {
+    args = cmdArgs;
+    // rustdesk <uri link>
+    if (f5IsUriLink(args[0])) {
+FIM
+trocar "Dart: link na linha de comando (programa fechado) nos dois esquemas" "$COMMON_DART" \
+    "$LINK_DART_HANDLE" \
+    "$LINK_DART_HANDLE_F5"
+trocar "Dart: link do D-Bus (Linux) e do IPC (macOS) nos dois esquemas" flutter/lib/models/model.dart \
+    '    if (url.startsWith(bind.mainUriPrefixSync()) &&' \
+    '    // F5AcessoRemoto (f5/marca.sh): aceita também os links rustdesk://.
+    if (f5IsUriLink(url) &&'
+# Celular (QR de imagem): a F5 não gera o app de celular, mas fica igual aos outros pontos.
+trocar "Dart: QR com link (celular) nos dois esquemas" flutter/lib/mobile/pages/scan_page.dart \
+    '        if (result.text.startsWith(bind.mainUriPrefixSync())) {' \
+    '        // F5AcessoRemoto (f5/marca.sh): aceita também os links rustdesk://.
+        if (f5IsUriLink(result.text)) {'
+
 secao "Comum: logo e ícone da interface (flutter/assets)"
 # A interface (common.dart, _Logo) procura assets/logo_light.png no tema claro e
 # assets/logo_dark.png no tema escuro, e mostra na coluna da esquerda (cliente personalizado).
@@ -583,6 +694,176 @@ instalar_arquivo "ícone do programa (res/icon.ico: exe do Rust, MSI e instalado
 instalar_arquivo "ícone da bandeja (res/tray-icon.ico)" "$MARCA/icone.ico" res/tray-icon.ico substitui
 instalar_arquivo "ícone do executável (app_icon.ico)" "$MARCA/icone.ico" flutter/windows/runner/resources/app_icon.ico substitui
 
+secao "Windows: registro dos links rustdesk:// (instalador e MSI)"
+# O F5AcessoRemoto registra o rustdesk:// ao lado do f5acessoremoto://, na mesma chave que o
+# RustDesk comum usa (HKLM\SOFTWARE\Classes\rustdesk). Quem "é dono" do link é quem está no
+# comando (shell\open\command):
+#   - instalação: registra se ninguém atende o rustdesk:// ou se o comando já aponta para um
+#     F5AcessoRemoto.exe; se aponta para outro programa (o RustDesk comum), não mexe;
+#   - desinstalação: apaga só se o comando aponta para um F5AcessoRemoto.exe.
+# Instalador .exe (install_me, --silent-install, --uninstall): get_after_install e
+# get_before_uninstall, em src/platform/windows.rs. MSI: Regs.wxs e Package.wxs.
+WIN_RS=src/platform/windows.rs
+guardar LINK_WIN_ANTES <<'FIM'
+fn get_after_install(
+    exe: &str,
+    reg_value_start_menu_shortcuts: Option<String>,
+    reg_value_desktop_shortcuts: Option<String>,
+    reg_value_printer: Option<String>,
+) -> String {
+    let app_name = crate::get_app_name();
+    let ext = app_name.to_lowercase();
+FIM
+guardar LINK_WIN_FUNCOES <<'FIM'
+// F5AcessoRemoto (f5/marca.sh): o painel da F5 abre os links com rustdesk://, então este
+// programa também atende esse esquema, ao lado do próprio. A chave é a mesma que o RustDesk
+// comum usa, e o dono do link é quem está no comando:
+// - na instalação, registra só se ninguém atende o rustdesk:// ou se o comando já aponta para
+//   um <nome do programa>.exe; se aponta para outro programa (o RustDesk comum), não mexe;
+// - na desinstalação, apaga só se o comando aponta para um <nome do programa>.exe.
+// O MSI faz o mesmo em res/msi/Package/Components/Regs.wxs.
+const F5_CHAVE_LINK_RUSTDESK: &str = "SOFTWARE\\Classes\\rustdesk";
+
+/// Quem atende o rustdesk:// nesta máquina: None = ninguém (sem comando registrado),
+/// Some(true) = este programa, Some(false) = outro programa.
+fn f5_link_rustdesk_e_nosso() -> Option<bool> {
+    let comando = RegKey::predef(HKEY_LOCAL_MACHINE)
+        .open_subkey(format!("{}\\shell\\open\\command", F5_CHAVE_LINK_RUSTDESK))
+        .and_then(|k| k.get_value::<String, _>(""))
+        .unwrap_or_default();
+    if comando.trim().is_empty() {
+        return None;
+    }
+    let nosso = format!("\\{}.exe", crate::get_app_name()).to_lowercase();
+    Some(comando.to_lowercase().contains(&nosso))
+}
+
+fn f5_cmds_registrar_link_rustdesk(exe: &str) -> String {
+    if f5_link_rustdesk_e_nosso() == Some(false) {
+        log::info!("rustdesk:// is handled by another program; leaving it as is");
+        return "".to_owned();
+    }
+    format!(
+        "
+    reg add HKEY_LOCAL_MACHINE\\{chave} /f
+    reg add HKEY_LOCAL_MACHINE\\{chave} /f /v \"URL Protocol\" /t REG_SZ /d \"\"
+    reg add HKEY_LOCAL_MACHINE\\{chave}\\shell\\open\\command /f /ve /t REG_SZ /d \"\\\"{exe}\\\" \\\"%%1\\\"\"
+    ",
+        chave = F5_CHAVE_LINK_RUSTDESK,
+    )
+}
+
+fn f5_cmds_apagar_link_rustdesk() -> String {
+    if f5_link_rustdesk_e_nosso() != Some(true) {
+        return "".to_owned();
+    }
+    format!(
+        "
+    reg delete HKEY_LOCAL_MACHINE\\{chave} /f
+    ",
+        chave = F5_CHAVE_LINK_RUSTDESK,
+    )
+}
+FIM
+trocar "instalador: funções do link rustdesk:// (de quem é, registrar, apagar)" "$WIN_RS" \
+    "$LINK_WIN_ANTES" \
+    "$LINK_WIN_FUNCOES
+
+$LINK_WIN_ANTES
+    // F5AcessoRemoto (f5/marca.sh): rustdesk:// ao lado do esquema próprio (ver acima).
+    let f5_link_rustdesk = f5_cmds_registrar_link_rustdesk(exe);"
+guardar LINK_WIN_REG <<'FIM'
+    reg add HKEY_CLASSES_ROOT\\{ext}\\shell\\open\\command /f /ve /t REG_SZ /d \"\\\"{exe}\\\" \\\"%%1\\\"\"
+    netsh advfirewall firewall add rule name=\"{app_name} Service\" dir=out action=allow program=\"{exe}\" enable=yes
+FIM
+guardar LINK_WIN_REG_F5 <<'FIM'
+    reg add HKEY_CLASSES_ROOT\\{ext}\\shell\\open\\command /f /ve /t REG_SZ /d \"\\\"{exe}\\\" \\\"%%1\\\"\"
+    {f5_link_rustdesk}
+    netsh advfirewall firewall add rule name=\"{app_name} Service\" dir=out action=allow program=\"{exe}\" enable=yes
+FIM
+trocar "instalador: registra o rustdesk:// (get_after_install)" "$WIN_RS" \
+    "$LINK_WIN_REG" \
+    "$LINK_WIN_REG_F5"
+guardar LINK_WIN_DESINST <<'FIM'
+    reg delete HKEY_CLASSES_ROOT\\{ext} /f
+    netsh advfirewall firewall delete rule name=\"{app_name} Service\"
+    ",
+        broker_exe = WIN_TOPMOST_INJECTED_PROCESS_EXE,
+    )
+FIM
+guardar LINK_WIN_DESINST_F5 <<'FIM'
+    reg delete HKEY_CLASSES_ROOT\\{ext} /f
+    {f5_apagar_link_rustdesk}
+    netsh advfirewall firewall delete rule name=\"{app_name} Service\"
+    ",
+        broker_exe = WIN_TOPMOST_INJECTED_PROCESS_EXE,
+        f5_apagar_link_rustdesk = f5_cmds_apagar_link_rustdesk(),
+    )
+FIM
+trocar "desinstalação: apaga o rustdesk:// só se for nosso (get_before_uninstall)" "$WIN_RS" \
+    "$LINK_WIN_DESINST" \
+    "$LINK_WIN_DESINST_F5"
+
+# MSI: a mesma regra, em WiX. F5_LINK_RUSTDESK lê o comando de hoje; o componente só entra se
+# ninguém atende o rustdesk:// ou se o comando já é de um F5AcessoRemoto.exe. Ele é Permanent
+# (o MSI não apaga sozinho: apagaria o do RustDesk comum, se ele tiver tomado o link depois), e
+# quem apaga na desinstalação é a ação F5ApagarLinkRustdesk, só se o comando for nosso. Na troca
+# de versão (UPGRADINGPRODUCTCODE) nada é apagado: a versão nova registra de novo.
+# O preprocess.py troca o Guid de todos os componentes em cada build (nome diferente de RustDesk).
+REGS_WXS=res/msi/Package/Components/Regs.wxs
+guardar LINK_MSI_COMP <<'FIM'
+				<RegistryKey Root="HKCR" Key="$(var.ProductLower)\shell\open\command">
+					<RegistryValue Type="string" Value='"[INSTALLFOLDER_INNER]$(var.Product).exe" "%1"' />
+				</RegistryKey>
+			</Component>
+FIM
+guardar LINK_MSI_COMP_F5 <<'FIM'
+
+			<!-- F5AcessoRemoto (f5/marca.sh): os links rustdesk:// também abrem este programa, só se
+			ninguém atende esse esquema ou se o comando já é de um F5AcessoRemoto.exe; se é do RustDesk
+			comum, não mexe. Permanent: quem apaga é a F5ApagarLinkRustdesk (abaixo), só se for nosso. -->
+			<Component Id="F5.Registry.LinkRustdesk" Guid="28FA69F4-796B-4FC9-B977-3324DD825A3C" Permanent="yes" Condition="NOT F5_LINK_RUSTDESK OR F5_LINK_RUSTDESK ~&gt;&lt; &quot;\$(var.Product).exe&quot;">
+				<RegistryKey Root="HKLM" Key="SOFTWARE\Classes\rustdesk">
+					<RegistryValue Type="string" Name="URL Protocol" Value="" />
+				</RegistryKey>
+				<RegistryKey Root="HKLM" Key="SOFTWARE\Classes\rustdesk\shell\open\command">
+					<RegistryValue Type="string" Value='"[INSTALLFOLDER_INNER]$(var.Product).exe" "%1"' KeyPath="yes" />
+				</RegistryKey>
+			</Component>
+FIM
+trocar "MSI: componente do link rustdesk:// (Regs.wxs)" "$REGS_WXS" \
+    "$LINK_MSI_COMP" \
+    "$LINK_MSI_COMP
+$LINK_MSI_COMP_F5"
+guardar LINK_MSI_FIM <<'FIM'
+		</DirectoryRef>
+
+	</Fragment>
+FIM
+guardar LINK_MSI_FIM_F5 <<'FIM'
+		</DirectoryRef>
+
+		<!-- F5AcessoRemoto (f5/marca.sh): quem atende hoje o rustdesk:// (o comando registrado). -->
+		<Property Id="F5_LINK_RUSTDESK" Secure="yes">
+			<RegistrySearch Id="F5LinkRustdeskSearch" Root="HKLM" Key="SOFTWARE\Classes\rustdesk\shell\open\command" Type="raw" />
+		</Property>
+		<!-- Na desinstalação (não na troca de versão), apaga o rustdesk:// só se o comando é de um F5AcessoRemoto.exe. -->
+		<CustomAction Id="F5ApagarLinkRustdesk" Directory="INSTALLFOLDER_INNER" ExeCommand="&quot;[System64Folder]reg.exe&quot; delete HKLM\SOFTWARE\Classes\rustdesk /f" Execute="deferred" Impersonate="no" Return="ignore" />
+		<InstallExecuteSequence>
+			<Custom Action="F5ApagarLinkRustdesk" Before="RemoveFiles" Condition="Installed AND REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND F5_LINK_RUSTDESK ~&gt;&lt; &quot;\$(var.Product).exe&quot;" />
+		</InstallExecuteSequence>
+
+	</Fragment>
+FIM
+trocar "MSI: busca de quem atende o rustdesk:// e ação de desinstalação (Regs.wxs)" "$REGS_WXS" \
+    "$LINK_MSI_FIM" \
+    "$LINK_MSI_FIM_F5"
+trocar "MSI: componente do link rustdesk:// no pacote (Package.wxs)" res/msi/Package/Package.wxs \
+    '			<ComponentRef Id="Product.Registry.Command" />' \
+    '			<ComponentRef Id="Product.Registry.Command" />
+			<!-- F5AcessoRemoto (f5/marca.sh): links rustdesk:// (Components/Regs.wxs). -->
+			<ComponentRef Id="F5.Registry.LinkRustdesk" />'
+
 # =============================================================================================
 # LINUX
 # =============================================================================================
@@ -626,6 +907,9 @@ renomear "deb: pastas, serviço, ícones, .desktop e PAM (build_flutter_deb)" bu
 secao "Linux: arquivos do pacote (novos, com o nome F5; os do RustDesk ficam)"
 derivar "serviço systemd" res/rustdesk.service "res/$NOME_MIN.service"
 derivar "atalho (.desktop)" res/rustdesk.desktop "res/$NOME_MIN.desktop"
+# Só f5acessoremoto://. O rustdesk:// fica de fora no Linux: se o RustDesk comum também estiver
+# instalado, os dois .desktop pediriam o mesmo x-scheme-handler e o sistema escolheria um sem
+# perguntar (podendo tomar o link do RustDesk). O programa aceita o rustdesk:// se receber.
 derivar "atalho dos links $NOME_MIN:// (.desktop)" res/rustdesk-link.desktop "res/$NOME_MIN-link.desktop"
 derivar "PAM" res/pam.d/rustdesk.debian "res/pam.d/$NOME_MIN.debian"
 renomear "deb: preinst" res/DEBIAN/preinst
@@ -683,6 +967,8 @@ trocar "CFBundleDisplayName" "$PLIST" \
 trocar "nome do esquema de link" "$PLIST" \
     '<string>com.carriez.rustdesk</string>' \
     "<string>$BUNDLE_ID</string>"
+# Só f5acessoremoto://. O rustdesk:// fica de fora no macOS pelo mesmo motivo do Linux: com o
+# RustDesk comum instalado, o sistema escolheria sozinho qual app abre o link.
 trocar "esquema de link ($NOME_MIN://)" "$PLIST" \
     '<string>rustdesk</string>' \
     "<string>$NOME_MIN</string>"

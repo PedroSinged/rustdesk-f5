@@ -21,22 +21,30 @@
     (cifrada, como o próprio RustDesk guarda) e o script não abre o conteúdo dos arquivos.
 
 .PARAMETER Instalador
-    Caminho do F5AcessoRemoto-<versão>-x86_64.exe (artefato do workflow f5-windows).
+    Caminho do F5AcessoRemoto-<versão>-x86_64.exe (artefato do workflow f5-windows). Sem ele, o
+    script procura um F5AcessoRemoto-*-x86_64.exe na pasta do próprio script: se achar um só,
+    mostra o nome e pergunta se é esse (S/N); se não achar nenhum, ou achar mais de um, explica
+    como rodar e sai.
 
 .PARAMETER TimeoutSec
     Quanto esperar (em segundos) pela desinstalação, pela instalação e pelo serviço novo.
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File .\trocar-para-f5.ps1
+    (no PowerShell aberto como administrador, com o instalador na mesma pasta do script)
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File .\trocar-para-f5.ps1 -Instalador .\F5AcessoRemoto-1.4.9-x86_64.exe
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory = $true)][string]$Instalador,
+    [string]$Instalador = '',
     [int]$TimeoutSec = 180
 )
 
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
+$script:Backup = $null   # a pasta de backup só existe depois da conferência inicial (Stop-Troca a mostra)
 
 $NomeAntigo = 'RustDesk'
 $NomeNovo = 'F5AcessoRemoto'
@@ -53,11 +61,53 @@ function Write-Passo([string]$Texto) { Write-Host ''; Write-Host "== $Texto" -Fo
 function Write-Ok([string]$Texto) { Write-Host "   ok: $Texto" -ForegroundColor Green }
 function Write-Info([string]$Texto) { Write-Host "   $Texto" }
 function Write-Aviso([string]$Texto) { Write-Host "   AVISO: $Texto" -ForegroundColor Yellow }
+
+# Aberto sem o -Instalador (por exemplo, pelo botão direito, "Executar com o PowerShell"), a
+# janela fecha sozinha quando o script termina: antes de sair, ele espera uma tecla.
+$script:EsperarTecla = [string]::IsNullOrWhiteSpace($Instalador)
+function Wait-Tecla {
+    # Entrada redirecionada (automação, pipe): não há quem aperte a tecla.
+    if ([Console]::IsInputRedirected) { return }
+    Write-Host ''
+    Write-Host 'Aperte uma tecla para fechar.' -ForegroundColor Yellow
+    try { $null = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown') } catch { try { $null = Read-Host } catch {} }
+}
+$ComoRodar = @(
+    '',
+    'Como rodar:',
+    "  1. Deixe UM instalador F5AcessoRemoto-<versão>-x86_64.exe na mesma pasta deste script ($PSScriptRoot).",
+    '  2. Abra o PowerShell como administrador (menu Iniciar, digite PowerShell, botão direito,',
+    '     "Executar como administrador") e rode:',
+    "       powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`"",
+    '     Com o instalador em outra pasta, diga qual é:',
+    "       powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Instalador `"C:\caminho\F5AcessoRemoto-1.4.9-x86_64.exe`""
+)
+# Para antes de mudar qualquer coisa: explica, espera uma tecla e sai.
+function Exit-Explicando([string]$Motivo, [string[]]$Mais = @()) {
+    Write-Host ''
+    Write-Host "PAROU: $Motivo" -ForegroundColor Red
+    foreach ($l in $Mais) { Write-Host $l }
+    Write-Host 'Nada foi alterado nesta máquina.'
+    Wait-Tecla
+    exit 1
+}
+function Read-SimNao([string]$Pergunta) {
+    for ($i = 0; $i -lt 5; $i++) {
+        try { $r = Read-Host $Pergunta } catch { $r = $null }
+        # $null: a entrada acabou (ou não há teclado); não tem como perguntar.
+        if ($null -eq $r) { Exit-Explicando 'não consegui perguntar (esta janela não tem teclado).' $ComoRodar }
+        if ($r -match '^\s*(s|sim)\s*$') { return $true }
+        if ($r -match '^\s*(n|nao|não)\s*$') { return $false }
+        Write-Host '   Responda S (sim) ou N (não).'
+    }
+    Exit-Explicando 'não entendi a resposta (era S ou N).'
+}
 function Stop-Troca([string]$Texto) {
     Write-Host ''
     Write-Host "PAROU: $Texto" -ForegroundColor Red
     if ($script:Backup) { Write-Host "Backup e log: $script:Backup" -ForegroundColor Yellow }
     try { Stop-Transcript | Out-Null } catch {}
+    if ($script:EsperarTecla) { Wait-Tecla }
     exit 1
 }
 
@@ -157,10 +207,29 @@ Write-Host "Troca do RustDesk comum pelo $NomeNovo, mantendo o ID (teste na Banc
 
 Write-Passo 'Conferência inicial'
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $admin) { Stop-Troca 'rode como administrador (PowerShell -> Executar como administrador).' }
-if (-not [Environment]::Is64BitProcess) { Stop-Troca 'rode no PowerShell de 64 bits.' }
-$Instalador = (Resolve-Path -LiteralPath $Instalador -ErrorAction SilentlyContinue).Path
-if (-not $Instalador -or -not (Test-Path -LiteralPath $Instalador -PathType Leaf)) { Stop-Troca 'não achei o arquivo do instalador (-Instalador).' }
+if (-not $admin) {
+    Exit-Explicando 'este script precisa rodar como administrador (ele para o serviço do RustDesk, desinstala o RustDesk comum e instala o F5AcessoRemoto).' $ComoRodar
+}
+if (-not [Environment]::Is64BitProcess) { Exit-Explicando 'rode no PowerShell de 64 bits (o "Windows PowerShell", não o "Windows PowerShell (x86)").' $ComoRodar }
+if ([string]::IsNullOrWhiteSpace($Instalador)) {
+    # Sem -Instalador: procura na pasta do script.
+    $achados = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'F5AcessoRemoto-*-x86_64.exe' -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.Name -like 'F5AcessoRemoto-*-x86_64.exe' })
+    if ($achados.Count -eq 0) {
+        Exit-Explicando "não achei nenhum F5AcessoRemoto-*-x86_64.exe na pasta do script ($PSScriptRoot)." $ComoRodar
+    }
+    if ($achados.Count -gt 1) {
+        Exit-Explicando 'achei mais de um instalador na pasta do script e não sei qual usar:' (@($achados | ForEach-Object { "  - $($_.Name)" }) + $ComoRodar)
+    }
+    Write-Info "instalador achado na pasta do script: $($achados[0].Name)"
+    if (-not (Read-SimNao "   Usar o $($achados[0].Name) para trocar o RustDesk comum pelo ${NomeNovo}? (S/N)")) {
+        Exit-Explicando 'você respondeu N.'
+    }
+    $Instalador = $achados[0].FullName
+}
+$resolvido = Resolve-Path -LiteralPath $Instalador -ErrorAction SilentlyContinue
+if (-not $resolvido -or -not (Test-Path -LiteralPath $resolvido.Path -PathType Leaf)) { Stop-Troca "não achei o arquivo do instalador: $Instalador" }
+$Instalador = $resolvido.Path
 Write-Ok "instalador: $Instalador"
 Write-Info "SHA-256: $((Get-FileHash -LiteralPath $Instalador -Algorithm SHA256).Hash.ToLower())  (confira com o SHA256SUMS do build)"
 
@@ -297,6 +366,7 @@ if ($idNovo -and ($idNovo -eq $idAntigo)) {
     Write-Host "   ID MANTIDO: a máquina continua como $idAntigo." -ForegroundColor Green
     Write-Host "   Backup e log: $script:Backup"
     try { Stop-Transcript | Out-Null } catch {}
+    if ($script:EsperarTecla) { Wait-Tecla }
     exit 0
 }
 
@@ -310,4 +380,5 @@ Write-Host "      e $script:Backup\usuario-$NomeAntigo -> $($Pastas[1].Antiga)" 
 Write-Host '   3. Reinstale o RustDesk comum pelo instalador F5 de hoje (instalar-rustdesk.ps1 do sistema_F5).' -ForegroundColor Red
 Write-Host "   Backup e log: $script:Backup" -ForegroundColor Yellow
 try { Stop-Transcript | Out-Null } catch {}
+if ($script:EsperarTecla) { Wait-Tecla }
 exit 2
