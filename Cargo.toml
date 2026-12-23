@@ -267,9 +267,9 @@ tungstenite = { git = "https://github.com/rustdesk-org/tungstenite-rs", rev = "e
 # Pinned by rev, not branch: a fork branch can be rewritten out from under the lockfile.
 # webrtc: SettingEngine cannot reach the ICE agent's max_binding_requests, which decides how
 # long the answerer keeps checking a pair that has not answered yet.
-webrtc = { git = "https://github.com/rustdesk-org/webrtc", rev = "2ebecbb46a80b0c9117e95071da773fb05276425" }
-webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "2ebecbb46a80b0c9117e95071da773fb05276425" }
-webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "2ebecbb46a80b0c9117e95071da773fb05276425" }
+webrtc = { git = "https://github.com/rustdesk-org/webrtc", rev = "bbd546b73ca190fbf7f03b4b62c693ace6fb2c54" }
+webrtc-util = { git = "https://github.com/rustdesk-org/webrtc", rev = "bbd546b73ca190fbf7f03b4b62c693ace6fb2c54" }
+webrtc-sctp = { git = "https://github.com/rustdesk-org/webrtc", rev = "bbd546b73ca190fbf7f03b4b62c693ace6fb2c54" }
 # The published 2.1.2 plus one commit: its event callback panicked, which aborts the process, on a
 # path that is not UTF-8 (NFS or FUSE volumes can hold one) under the paste observer's watch of `/`.
 fsevent = { git = "https://github.com/rustdesk-org/fsevent-rust", rev = "c491027a537da2b968aaaebf670ae533a4230c40" }
