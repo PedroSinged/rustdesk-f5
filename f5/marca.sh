@@ -317,6 +317,38 @@ trocar "chave pública padrão do servidor (RS_PUB_KEY)" "$CFG" \
 trocar "API padrão" src/common.rs \
     '    "https://admin.rustdesk.com".to_owned()' \
     "    \"$API\".to_owned()"
+# using_public_server(): no RustDesk, "nenhum servidor próprio configurado" quer dizer o servidor
+# público deles. Aqui o embutido é o da F5, então nunca é "público". O que muda em cada uso:
+#   - connection_page.dart (rodapé): some o "configure seu próprio servidor" (link para
+#     rustdesk.com/pricing); fica só "Pronto".
+#   - client.rs (qualidade personalizada) e dialog.dart (janela de qualidade): a qualidade acima
+#     de 100% e o FPS acima de 30 deixam de ser cortados quando a conexão passa pelo relay.
+#   - peers_view.dart (lista): consulta quem está online a cada 6 s, sem limite de consultas.
+#   - desktop_setting_page.dart (Rede): aparecem "Allow insecure TLS fallback" e "Disable UDP".
+#   - rendezvous_mediator.rs (registro no servidor): sem resposta, tenta de novo a cada 3 s, sem ir
+#     espaçando até 30 s.
+guardar SERV_PUBLICO <<'FIM'
+#[inline]
+pub fn using_public_server() -> bool {
+    crate::get_custom_rendezvous_server(get_option("custom-rendezvous-server")).is_empty()
+}
+FIM
+guardar SERV_PUBLICO_F5 <<'FIM'
+#[inline]
+pub fn using_public_server() -> bool {
+    // F5AcessoRemoto (f5/marca.sh): o servidor embutido é o da F5, não o público do RustDesk.
+    false
+}
+FIM
+trocar "nunca \"servidor público\" (using_public_server)" src/common.rs \
+    "$SERV_PUBLICO" \
+    "$SERV_PUBLICO_F5"
+# O rodapé começa achando que é servidor público e marca "Pronto" antes de perguntar ao Rust: o
+# aviso podia piscar na abertura. Começa em falso também.
+trocar "rodapé: não começa como \"servidor público\"" flutter/lib/desktop/pages/connection_page.dart \
+    '  final _svcIsUsingPublicServer = true.obs;' \
+    '  // F5AcessoRemoto (f5/marca.sh): nunca "servidor público" (using_public_server).
+  final _svcIsUsingPublicServer = false.obs;'
 
 secao "Comum: atualização desligada no código"
 # check_software_update: o aviso de versão nova (consulta api.rustdesk.com).
