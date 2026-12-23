@@ -4,7 +4,7 @@ O `f5/marca.sh` copia os arquivos desta pasta para os lugares que o RustDesk usa
 são fixos. Sem eles, o script para antes de trocar qualquer coisa e diz o que falta; ele também
 confere que cada PNG tem o tamanho certo.
 
-Origem: o `f5-marca.zip` (logo oficial, fundo transparente), extraído em `C:\dev\f5-marca\`.
+Origem: `C:\dev\marca-f5-para-o-fork.zip` (logo oficial, fundo transparente), entregue em 23/12/2026.
 Copie para cá com estes nomes e faça o commit (o `.gitignore` do RustDesk ignora `*.png`; a
 exceção para esta pasta já está no `.gitignore`).
 
@@ -17,7 +17,7 @@ exceção para esta pasta já está no `.gitignore`).
 | `icone-512.png` | ícone quadrado | 512 x 512 |
 | `icone-1024.png` | ícone quadrado | 1024 x 1024 |
 | `icone.ico` | ícone do Windows, com várias resoluções dentro (16 a 256) | — |
-| `logo-tema-claro.png` | logo horizontal para fundo **claro** (nome da F5 em letra **escura**) | até ~300 x 60 na tela; mande maior, na proporção |
+| `logo-tema-claro.png` | logo horizontal para fundo **claro** (nome da F5 em letra **escura**) | 640 x 200, RGBA (a tela mostra em até 300 x 60, sem distorcer) |
 | `logo-tema-escuro.png` | logo horizontal para fundo **escuro** (nome da F5 em letra **clara**) | idem |
 
 ## Para onde cada um vai

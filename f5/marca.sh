@@ -436,6 +436,51 @@ trocar "degradê da janela de conexão recebida" flutter/lib/desktop/pages/serve
     "            Color(0xFF$AZUL_ESCURO),
             Color(0xFF$AZUL_CLARO),"
 
+secao "Comum: bandeja sem \"Parar serviço\" e crédito da F5 no Sobre"
+# Bandeja (src/tray.rs): o item "Parar serviço" sai do menu (decisão do Pedro, 23/12/2026). Na
+# 1.4.9 ele só sai com a opção embutida hide-stop-service = Y; aqui fica sempre escondido.
+# O botão "Parar" do cartão "Serviço" nas Configurações (desktop_setting_page.dart, _General,
+# service()) fica como está: ele pede administrador (UAC no Windows, pkexec no Linux, senha
+# do administrador no macOS).
+trocar "bandeja: sem \"Parar serviço\"" src/tray.rs \
+    '    let hide_stop_service = crate::ui_interface::get_builtin_option(
+        hbb_common::config::keys::OPTION_HIDE_STOP_SERVICE,
+    ) == "Y";' \
+    '    // F5AcessoRemoto (f5/marca.sh): a bandeja nunca oferece "Parar serviço".
+    let hide_stop_service = true;'
+# Sobre (Configurações): uma linha logo abaixo da versão, com o link do código-fonte deste fork
+# (AGPL-3.0). O copyright da Purslane e o "Powered by RustDesk" ficam como estão.
+SOBRE_VERSAO=$(cat <<'FIM'
+              SelectionArea(
+                  child: Text('${translate('Version')}: $version')
+                      .marginSymmetric(vertical: 4.0)),
+FIM
+)
+SOBRE_F5=$(cat <<'FIM'
+              // F5AcessoRemoto (f5/marca.sh): de quem é esta versão e onde está o código (AGPL-3.0).
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                      'Versão da F5 Soluções em TI, baseada no RustDesk (AGPL-3.0): '),
+                  InkWell(
+                      onTap: () {
+                        launchUrlString(
+                            'https://github.com/PedroSinged/rustdesk-f5');
+                      },
+                      child: Text(
+                        'github.com/PedroSinged/rustdesk-f5',
+                        style: linkStyle,
+                      )),
+                ],
+              ).marginSymmetric(vertical: 4.0),
+FIM
+)
+trocar "Sobre: linha da F5 abaixo da versão" flutter/lib/desktop/pages/desktop_setting_page.dart \
+    "$SOBRE_VERSAO" \
+    "$SOBRE_VERSAO
+$SOBRE_F5"
+
 secao "Comum: logo e ícone da interface (flutter/assets)"
 # A interface (common.dart, _Logo) procura assets/logo_light.png no tema claro e
 # assets/logo_dark.png no tema escuro, e mostra na coluna da esquerda (cliente personalizado).
