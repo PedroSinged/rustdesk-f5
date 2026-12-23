@@ -440,8 +440,8 @@ secao "Comum: bandeja sem \"Parar serviço\" e crédito da F5 no Sobre"
 # Bandeja (src/tray.rs): o item "Parar serviço" sai do menu (decisão do Pedro, 23/12/2026). Na
 # 1.4.9 ele só sai com a opção embutida hide-stop-service = Y; aqui fica sempre escondido.
 # O botão "Parar" do cartão "Serviço" nas Configurações (desktop_setting_page.dart, _General,
-# service()) fica como está: ele pede administrador (UAC no Windows, pkexec no Linux, senha
-# do administrador no macOS).
+# service()) fica como está: ele pede administrador (UAC no Windows; no Linux, uma janela do
+# próprio programa pede a senha de um usuário com sudo; no macOS, a senha de administrador).
 trocar "bandeja: sem \"Parar serviço\"" src/tray.rs \
     '    let hide_stop_service = crate::ui_interface::get_builtin_option(
         hbb_common::config::keys::OPTION_HIDE_STOP_SERVICE,
