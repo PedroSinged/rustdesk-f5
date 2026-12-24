@@ -122,6 +122,12 @@ m8_mensagem() { trocar_em f5/marca.sh 's/O acesso remoto está desligado\. A F5 
 m8_bandeja_pipe() { trocar_em f5/marca.sh 's/if crate::platform::is_self_service_running\(\) \|\| pipe_recente \{/if crate::platform::is_self_service_running() \&\& pipe_recente {/'; }
 m8_bandeja_sem_vigia() { trocar_em f5/marca.sh 's/    std::thread::spawn\(f5_vigia_servico\);\x27/    let _ = f5_vigia_servico;\x27/'; }
 m8_bandeja_nao_volta() { trocar_em f5/marca.sh 's/run_exe_in_cur_session\(&exe, vec!\["--tray"\], true\)/run_exe_in_cur_session(\&exe, vec!["--cm"], true)/'; }
+m9_dacl_todos() { trocar_em f5/marca.sh 's/O:SYD:P\(A;;GA;;;SY\)\(A;;GA;;;BA\)/O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;WD)/'; }
+m9_impostor() { trocar_em f5/marca.sh 's/            if let Err\(err\) = conferir\(h\) \{/            if let Err(err) = Ok::<(), hbb_common::anyhow::Error>(()) {/'; }
+m9_dono() { trocar_em f5/marca.sh 's/if sid\(dono\)\? != SID_SYSTEM \{/if sid(dono)?.is_empty() {/'; }
+m9_nao_fecha() { trocar_em f5/marca.sh 's/\} else if let Some\(h\) = alca\.take\(\) \{/} else if let Some(h) = alca.clone() {/'; }
+m9_sem_chamada() { trocar_em f5/marca.sh 's/            super::f5_sessao::atualizar\(\);\n        \}\x27/            let _ = 0;\n        }\x27/'; }
+m9_nome() { trocar_em f5/marca.sh 's/w!\("Global\\\\F5AcessoRemoto-sessao"\)/w!("Local\\\\F5AcessoRemoto-sessao")/'; }
 
 #            nome                 regra  ferramenta  o que planta
 MUTACOES=(
@@ -176,6 +182,12 @@ MUTACOES=(
     "m8_bandeja_pipe|8||a bandeja sai por uma falha rápida do pipe"
     "m8_bandeja_sem_vigia|8||a bandeja não vigia o serviço"
     "m8_bandeja_nao_volta|8||o --server não abre a bandeja de volta"
+    "m9_dacl_todos|9||o evento deixa qualquer um abrir"
+    "m9_impostor|9||um evento que já existia e não é nosso é usado"
+    "m9_dono|9||o evento de outro dono passa como nosso"
+    "m9_nao_fecha|9||o evento continua depois da última conexão sair"
+    "m9_sem_chamada|9||a entrada e a saída de conexão não atualizam o evento"
+    "m9_nome|9||o evento sai com outro nome (fora do contrato)"
 )
 
 PEGOU=0

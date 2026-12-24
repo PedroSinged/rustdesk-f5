@@ -784,6 +784,37 @@ tem_perl "$CM" '(?s)crate::privacy_mode::restore_reg_connectivity\(true, false\)
 tem "$TR" '    if !crate::platform::windows::try_lock_tray_single_instance() {' "bandeja: uma por sessão (trava do RustDesk)"
 
 # =============================================================================================
+regra 9 "Windows: o evento Global\\F5AcessoRemoto-sessao só existe com conexão autorizada, e só SYSTEM e Administradores mexem nele"
+CR=src/server/connection.rs
+tem "$CR" '            CreateEventW(Some(&sa), true, true, w!("Global\\F5AcessoRemoto-sessao"))' \
+    "evento: nome fixo do contrato, ligado ao nascer (f5/CONTRATO-SESSAO.md)"
+tem "$CR" '                w!("O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)"),' "evento: dono SYSTEM; só SYSTEM e Administradores abrem (DACL protegida)"
+n_sddl="$(grep -c 'w!("O:SY' "$CR")"
+if [ "$n_sddl" = 1 ]; then
+    ok "evento: uma descrição de segurança só"
+else
+    falha "evento: $n_sddl descrições de segurança em $CR, esperava 1"
+fi
+tem_perl "$CR" '(?s)if ja_existia \{.*?if let Err\(err\) = conferir\(h\) \{\s*unsafe \{\s*let _ = CloseHandle\(h\);\s*\}\s*return Err\(' \
+    "evento: um evento que já existia e não é nosso (impostor) não é usado"
+tem_perl "$CR" '(?s)fn conferir\(h: HANDLE\).*?if sid\(dono\)\? != SID_SYSTEM \{.*?if quem != SID_SYSTEM && quem != SID_ADMINISTRADORES \{' \
+    "evento: \"nosso\" = dono SYSTEM e DACL só com SYSTEM e Administradores"
+tem "$CR" '    const SID_SYSTEM: &str = "S-1-5-18";' "evento: SID do SYSTEM"
+tem "$CR" '    const SID_ADMINISTRADORES: &str = "S-1-5-32-544";' "evento: SID dos Administradores"
+tem_perl "$CR" '(?s)pub\(super\) fn atualizar\(\) \{\s*let mut alca = ALCA\.lock\(\)\.unwrap\(\);\s*let autorizadas = super::AUTHED_CONNS\.lock\(\)\.unwrap\(\)\.len\(\);\s*if autorizadas > 0 \{.*?\} else if let Some\(h\) = alca\.take\(\) \{\s*unsafe \{\s*let _ = CloseHandle\(' \
+    "evento: a alça existe só com conexão autorizada (contagem lida com a trava presa) e fecha na última saída"
+tem_perl "$CR" '(?s)fn check_wake_lock\(\) \{.*?\.send\(\(conn_count, remote_count\)\)\);\s*// F5AcessoRemoto[^\n]*\n\s*#\[cfg\(windows\)\]\s*super::f5_sessao::atualizar\(\);\s*\}' \
+    "evento: atualizado a cada entrada e saída de conexão autorizada (check_wake_lock)"
+n_cw="$(grep -c 'Self::check_wake_lock();' "$CR")"
+if [ "$n_cw" -ge 2 ] && grep -q 'AUTHED_CONNS.lock().unwrap().push(AuthedConn {' "$CR" && grep -q 'AUTHED_CONNS.lock().unwrap().retain(|c| c.conn_id != self.0);' "$CR"; then
+    ok "evento: a lista de conexões autorizadas entra (AuthedConnID::new) e sai (Drop) chamando check_wake_lock"
+else
+    falha "evento: o ponto em que a conexão autorizada entra ou sai mudou ($n_cw chamadas de check_wake_lock)"
+fi
+nao_tem "$CR" 'OpenEventW' "evento: o programa só cria o evento; quem abre é o agente"
+tem f5/CONTRATO-SESSAO.md 'Global\F5AcessoRemoto-sessao' "evento: o contrato para o agente existe (f5/CONTRATO-SESSAO.md)"
+
+# =============================================================================================
 echo ""
 echo "== Resultado"
 if [ "$FALHAS" -gt 0 ]; then

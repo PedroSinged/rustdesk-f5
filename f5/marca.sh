@@ -1090,6 +1090,183 @@ trocar "MSI: fabricante (padrão do preprocess.py)" res/msi/preprocess.py \
     'default="Purslane Tech Pte. Ltd.",' \
     "default=\"$EMPRESA\","
 
+secao "Windows: evento de sessão para o agente da F5 (Global\\F5AcessoRemoto-sessao)"
+# O agente da F5 (que roda como SYSTEM) precisa saber se há um técnico conectado, sem ler arquivo,
+# sem rede e sem dado pessoal. O --server publica um evento do Windows com nome fixo: ele EXISTE (e
+# fica ligado) enquanto o --server tem pelo menos uma conexão autorizada; some quando a última sai.
+# Contrato para o agente: f5/CONTRATO-SESSAO.md.
+# - Cada --server segura a alça do evento só enquanto tem conexão autorizada (AUTHED_CONNS: a
+#   conexão entra depois de autorizada e sai quando acaba, até por erro). Com dois --server, o
+#   evento existe se qualquer um tiver acesso. Se o processo cai, a alça fecha e o evento some.
+# - Só SYSTEM e Administradores abrem o evento (DACL O:SY D:P(A;;GA;;;SY)(A;;GA;;;BA)).
+# - Se o nome já existia antes, só é usado se for nosso (dono SYSTEM e DACL só com SYSTEM e
+#   Administradores). Um evento criado por outro programa (impostor) não é usado e não é ligado.
+CONN_RS=src/server/connection.rs
+guardar SESSAO_RAII <<'RUST'
+mod raii {
+    // ALIVE_CONNS: all connections, including unauthorized connections
+RUST
+guardar SESSAO_MOD <<'RUST'
+// F5AcessoRemoto (f5/marca.sh): evento Global\F5AcessoRemoto-sessao para o agente da F5. Existe (e
+// fica ligado) enquanto este --server tem pelo menos uma conexão autorizada. Contrato:
+// f5/CONTRATO-SESSAO.md.
+#[cfg(windows)]
+mod f5_sessao {
+    use hbb_common::{anyhow::anyhow, log, ResultType};
+    use std::sync::Mutex;
+    use windows::{
+        core::{w, PWSTR},
+        Win32::{
+            Foundation::{CloseHandle, LocalFree, ERROR_ALREADY_EXISTS, HANDLE, HLOCAL},
+            Security::{
+                Authorization::{
+                    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+                    GetSecurityInfo, SDDL_REVISION_1, SE_KERNEL_OBJECT,
+                },
+                GetAce, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION,
+                OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+            },
+            System::Threading::{CreateEventW, SetEvent},
+        },
+    };
+
+    const SID_SYSTEM: &str = "S-1-5-18";
+    const SID_ADMINISTRADORES: &str = "S-1-5-32-544";
+
+    // A alça do evento (o valor do HANDLE), só enquanto há conexão autorizada.
+    static ALCA: Mutex<Option<isize>> = Mutex::new(None);
+
+    struct Local(*mut core::ffi::c_void);
+    impl Drop for Local {
+        fn drop(&mut self) {
+            unsafe { LocalFree(Some(HLOCAL(self.0))) };
+        }
+    }
+
+    /// Chamado a cada entrada e saída de conexão autorizada (check_wake_lock). Lê a contagem com
+    /// a trava da alça presa: a última chamada sempre vê a contagem final.
+    pub(super) fn atualizar() {
+        let mut alca = ALCA.lock().unwrap();
+        let autorizadas = super::AUTHED_CONNS.lock().unwrap().len();
+        if autorizadas > 0 {
+            if alca.is_none() {
+                match criar() {
+                    Ok(h) => *alca = Some(h),
+                    Err(err) => log::error!("F5AcessoRemoto: evento de sessão: {err}"),
+                }
+            }
+        } else if let Some(h) = alca.take() {
+            unsafe {
+                let _ = CloseHandle(HANDLE(h as *mut core::ffi::c_void));
+            }
+        }
+    }
+
+    fn criar() -> ResultType<isize> {
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                w!("O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)"),
+                SDDL_REVISION_1,
+                &mut sd,
+                None,
+            )?;
+        }
+        let _sd = Local(sd.0);
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd.0,
+            bInheritHandle: false.into(),
+        };
+        let h = unsafe {
+            CreateEventW(Some(&sa), true, true, w!("Global\\F5AcessoRemoto-sessao"))
+        }?;
+        let ja_existia = std::io::Error::last_os_error().raw_os_error()
+            == Some(ERROR_ALREADY_EXISTS.0 as i32);
+        if ja_existia {
+            // Outro processo criou antes: só vale se for nosso (outro --server do F5AcessoRemoto).
+            if let Err(err) = conferir(h) {
+                unsafe {
+                    let _ = CloseHandle(h);
+                }
+                return Err(anyhow!(
+                    "Global\\F5AcessoRemoto-sessao já existia e não é do F5AcessoRemoto ({err}); não foi usado"
+                ));
+            }
+            unsafe { SetEvent(h)? };
+        }
+        Ok(h.0 as isize)
+    }
+
+    /// Dono SYSTEM e DACL só com SYSTEM e Administradores (acesso permitido): o que o criar() põe.
+    fn conferir(h: HANDLE) -> ResultType<()> {
+        let mut dono = PSID::default();
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        unsafe {
+            GetSecurityInfo(
+                h,
+                SE_KERNEL_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                Some(&mut dono),
+                None,
+                Some(&mut dacl),
+                None,
+                Some(&mut sd),
+            )
+            .ok()?;
+        }
+        let _sd = Local(sd.0);
+        if dono.0.is_null() || dacl.is_null() {
+            return Err(anyhow!("sem dono ou sem DACL"));
+        }
+        if sid(dono)? != SID_SYSTEM {
+            return Err(anyhow!("o dono não é o SYSTEM"));
+        }
+        for i in 0..unsafe { (*dacl).AceCount } {
+            let mut ace = std::ptr::null_mut();
+            unsafe { GetAce(dacl, i.into(), &mut ace) }?;
+            let cab = unsafe { &*(ace as *const ACE_HEADER) };
+            // 0 = ACCESS_ALLOWED_ACE_TYPE
+            if cab.AceType != 0 || usize::from(cab.AceSize) < std::mem::size_of::<ACCESS_ALLOWED_ACE>() {
+                return Err(anyhow!("regra de acesso de outro tipo"));
+            }
+            let ace = unsafe { &*(ace as *const ACCESS_ALLOWED_ACE) };
+            let quem = sid(PSID(std::ptr::addr_of!(ace.SidStart) as *mut core::ffi::c_void))?;
+            if quem != SID_SYSTEM && quem != SID_ADMINISTRADORES {
+                return Err(anyhow!("acesso para {quem}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn sid(s: PSID) -> ResultType<String> {
+        let mut texto = PWSTR::null();
+        unsafe { ConvertSidToStringSidW(s, &mut texto) }?;
+        let _texto = Local(texto.0.cast());
+        Ok(unsafe { texto.to_string() }?)
+    }
+}
+
+RUST
+trocar "evento de sessão: o módulo (cria, confere o dono e a DACL, fecha)" "$CONN_RS" \
+    "$SESSAO_RAII" \
+    "$SESSAO_MOD"$'\n\n'"$SESSAO_RAII"
+trocar "evento de sessão: atualizado a cada entrada e saída de conexão autorizada" "$CONN_RS" \
+    '            allow_err!(WAKELOCK_SENDER
+                .lock()
+                .unwrap()
+                .send((conn_count, remote_count)));
+        }' \
+    '            allow_err!(WAKELOCK_SENDER
+                .lock()
+                .unwrap()
+                .send((conn_count, remote_count)));
+            // F5AcessoRemoto (f5/marca.sh): evento Global\F5AcessoRemoto-sessao (f5_sessao).
+            #[cfg(windows)]
+            super::f5_sessao::atualizar();
+        }'
+
 secao "Windows: ícones"
 instalar_arquivo "ícone do programa (res/icon.ico: exe do Rust, MSI e instalador)" "$MARCA/icone.ico" res/icon.ico substitui
 instalar_arquivo "ícone da bandeja (res/tray-icon.ico)" "$MARCA/icone.ico" res/tray-icon.ico substitui
