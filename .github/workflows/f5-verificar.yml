@@ -67,7 +67,9 @@ jobs:
   # fora continua falso: nada é instalado no runner).
   testes-macos:
     name: Teste do instalador no macOS (bash 3.2)
-    runs-on: macos-15
+    # Intel: o arm64 (macos-15) ficou sem runner duas vezes em 24/12/2026 ("The job was not acquired by
+    # Runner"). O teste não depende do chip; o bash 3.2 e as ferramentas BSD são as mesmas.
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       - name: Checkout
