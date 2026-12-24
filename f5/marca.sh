@@ -34,6 +34,8 @@ BUNDLE_ID="com.f5solucoesemti.acessoremoto"
 AZUL_CLARO="324788"                   # azul F5 no tema claro
 AZUL_ESCURO="3B54A0"                  # azul F5 no tema escuro (e onde a interface tem uma cor só)
 COPYRIGHT="Copyright © 2026 $EMPRESA. Baseado no RustDesk, © Purslane Tech Pte. Ltd. (AGPL-3.0)."
+FONTE_URL="https://github.com/PedroSinged/rustdesk-f5"      # código-fonte deste fork (AGPL-3.0)
+LICENCA_URL="$FONTE_URL/blob/f5/1.4.9/LICENCE"
 
 # ---------------------------------------------------------------------------------------------
 # Ferramentas
@@ -123,6 +125,7 @@ trocar() {
 # "liblibrustdesk" (a biblioteca do Rust não muda de nome), endereços "github.com/rustdesk...",
 # "rustdesk.com" e "rustdesk-org", e o crédito "baseado no RustDesk" das descrições.
 # Com INICIO/FIM, só no trecho entre os dois textos.
+# shellcheck disable=SC2016 # código perl: os $ são do perl, não do bash
 PERL_RENOMEAR='
     sub ren {
         my $t = shift;
@@ -296,7 +299,7 @@ elif [ "$(head -c 4 "$MARCA/icone.ico" | od -An -tx1 | tr -d ' \n')" != "0000010
     falha "$MARCA/icone.ico não é um arquivo .ico"
 fi
 if [ -n "$faltam" ]; then
-    falha "faltam arquivos da marca em $MARCA (ver f5/marca/LEIA-ME.md):$(printf "$faltam")"
+    falha "faltam arquivos da marca em $MARCA (ver f5/marca/LEIA-ME.md):$(printf '%b' "$faltam")"
 fi
 echo "   ok: código da 1.4.9 e arquivos da marca em $MARCA"
 
@@ -420,6 +423,7 @@ secao "Comum: textos (src/lang/*.rs)"
 # As chaves ficam como estão: a interface procura a tradução pela chave original. Ficam de fora
 # "powered_by_me" (crédito ao RustDesk) e "upgrade_rustdesk_server_pro*" (nome de produto), que o
 # próprio src/lang.rs também não troca.
+# shellcheck disable=SC2016 # código perl: os $ são do perl, não do bash
 PERL_IDIOMA='
     sub troca_valor {
         my ($pre, $chave, $valor, $fim) = @_;
@@ -542,6 +546,56 @@ trocar "Sobre: linha da F5 abaixo da versão" flutter/lib/desktop/pages/desktop_
     "$SOBRE_VERSAO" \
     "$SOBRE_VERSAO
 $SOBRE_F5"
+
+secao "Comum: textos e links do RustDesk que o usuário via"
+# Achados pela verificação (f5/verificar.sh). Ficam de propósito, como crédito: o "Powered by
+# RustDesk" e o copyright da Purslane (ver f5/verificar-excecoes.txt).
+# Sobre: "Declaração de Privacidade" e "Website" abriam as páginas da empresa do RustDesk, que
+# tratam do servidor público dela, não do F5AcessoRemoto (que usa o servidor da F5).
+guardar SOBRE_LINKS <<'FIM'
+              InkWell(
+                  onTap: () {
+                    launchUrlString('https://rustdesk.com/privacy.html');
+                  },
+                  child: Text(
+                    translate('Privacy Statement'),
+                    style: linkStyle,
+                  ).marginSymmetric(vertical: 4.0)),
+              InkWell(
+                  onTap: () {
+                    launchUrlString('https://rustdesk.com');
+                  },
+                  child: Text(
+                    translate('Website'),
+                    style: linkStyle,
+                  ).marginSymmetric(vertical: 4.0)),
+FIM
+guardar SOBRE_LINKS_F5 <<'FIM'
+              // F5AcessoRemoto (f5/marca.sh): sem "Declaração de Privacidade" e "Website" do
+              // RustDesk (são da empresa do RustDesk e do servidor público dela).
+FIM
+trocar "Sobre: sem a privacidade e o site do RustDesk" flutter/lib/desktop/pages/desktop_setting_page.dart \
+    "$SOBRE_LINKS" \
+    "$SOBRE_LINKS_F5"
+# Tela de instalação: "Ao iniciar a instalação, você concorda com o acordo de licença" levava à
+# página de privacidade do RustDesk. A licença deste programa é a AGPL-3.0 do fork.
+trocar "instalação: o acordo de licença é a AGPL-3.0 do fork" flutter/lib/desktop/pages/install_page.dart \
+    "'https://rustdesk.com/privacy.html'" \
+    "'$LICENCA_URL'" 2
+# Autenticação em dois fatores: o aplicativo autenticador mostrava "RustDesk Login".
+trocar "2FA: emissor com o nome do programa" src/auth_2fa.rs \
+    'const ISSUER: &str = "RustDesk";' \
+    "const ISSUER: &str = \"$NOME\";"
+# Linux (KDE com X11): para limpar a área de transferência de arquivos, o programa põe este texto
+# nela; quem colar depois vê o texto.
+trocar "Linux: texto que limpa a área de transferência" src/clipboard.rs \
+    '"RustDesk placeholder to clear the file clipboard"' \
+    "\"$NOME placeholder to clear the file clipboard\""
+# Windows: as caixas com a saída dos comandos de linha (--get-id, --version...) tinham o título
+# "RustDesk Output".
+trocar "Windows: título da caixa de saída dos comandos" src/platform/windows.rs \
+    '    let caption = "RustDesk Output"' \
+    "    let caption = \"$NOME Output\""
 
 secao "Comum: links rustdesk:// também abrem o F5AcessoRemoto"
 # O painel da F5 (Conectar, Terminal (admin), a lista) abre os links com rustdesk://, e o
@@ -1010,6 +1064,7 @@ trocar "identificador (projeto Xcode, 3 configurações)" flutter/macos/Runner.x
     'PRODUCT_BUNDLE_IDENTIFIER = com.carriez.rustdesk;' \
     "PRODUCT_BUNDLE_IDENTIFIER = $BUNDLE_ID;" 3
 PLIST=flutter/macos/Runner/Info.plist
+# shellcheck disable=SC2016 # $(PRODUCT_NAME) é do Xcode, não do bash
 trocar "CFBundleDisplayName" "$PLIST" \
     '	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>' \
