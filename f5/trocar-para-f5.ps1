@@ -9,6 +9,9 @@
     (RustDesk.toml, RustDesk2.toml...) numa pasta RustDesk. O F5AcessoRemoto procura
     F5AcessoRemoto*.toml numa pasta F5AcessoRemoto; sem a cópia, o ID seria outro.
 
+    0. Confere o SHA-256 do instalador contra o SHA256SUMS do build (os dois vêm no zip do
+       artefato; o SHA256SUMS fica ao lado do instalador). O instalador que roda é uma cópia
+       conferida de novo, dentro da pasta de backup.
     1. Lê o ID do RustDesk comum (pelo serviço) e para o serviço e os processos dele.
     2. Faz backup com data das pastas de config (em %ProgramData%\F5AcessoRemoto-troca,
        só Administradores e SYSTEM leem) e copia a config da conta do serviço e a do usuário
@@ -21,10 +24,10 @@
     (cifrada, como o próprio RustDesk guarda) e o script não abre o conteúdo dos arquivos.
 
 .PARAMETER Instalador
-    Caminho do F5AcessoRemoto-<versão>-x86_64.exe (artefato do workflow f5-windows). Sem ele, o
-    script procura um F5AcessoRemoto-*-x86_64.exe na pasta do próprio script: se achar um só,
-    mostra o nome e pergunta se é esse (S/N); se não achar nenhum, ou achar mais de um, explica
-    como rodar e sai.
+    Caminho do F5AcessoRemoto-<versão>-x86_64.exe (artefato do workflow f5-windows). O SHA256SUMS do
+    mesmo artefato tem que estar na mesma pasta. Sem o -Instalador, o script procura um
+    F5AcessoRemoto-*-x86_64.exe na pasta do próprio script: se achar um só, mostra o nome e
+    pergunta se é esse (S/N); se não achar nenhum, ou achar mais de um, explica como rodar e sai.
 
 .PARAMETER TimeoutSec
     Quanto esperar (em segundos) pela desinstalação, pela instalação e pelo serviço novo.
@@ -187,6 +190,47 @@ function Get-ResumoPasta([string]$Pasta) {
     })
 }
 
+# SHA-256 que o SHA256SUMS do build (linhas "hash  nome", do sha256sum) dá para o arquivo; '' se não há linha.
+function Get-ShaEsperado([string]$Somas, [string]$Nome) {
+    foreach ($l in @(Get-Content -LiteralPath $Somas)) {
+        if ($l -match '^([0-9a-fA-F]{64})\s+\*?(.+?)\s*$' -and $Matches[2] -ceq $Nome) { return $Matches[1].ToLower() }
+    }
+    return ''
+}
+
+# Pasta que só Administradores (S-1-5-32-544) e SYSTEM (S-1-5-18) abrem, já criada com essa ACL
+# (nada de criar e restringir depois). A pasta mãe, se já existe, tem que ser uma pasta comum (não
+# link nem junção) de um dos donos aceitos: um usuário comum que a criasse antes seria o dono dela e
+# poderia mudar a ACL e ler o backup. O nome da pasta nova tem uma parte aleatória, para ninguém
+# criá-la antes.
+function New-AclSoAdmin {
+    $acl = New-Object System.Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($sid in 'S-1-5-32-544', 'S-1-5-18') {
+        $quem = New-Object System.Security.Principal.SecurityIdentifier($sid)
+        $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($quem, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')))
+    }
+    return , $acl
+}
+function New-PastaSoAdmin([string]$Mae, [string]$Prefixo, [string[]]$DonosAceitos) {
+    $acl = New-AclSoAdmin
+    if (Test-Path -LiteralPath $Mae) {
+        $item = Get-Item -LiteralPath $Mae -Force
+        if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "$Mae não é uma pasta comum (é arquivo, link ou junção)"
+        }
+        $dono = (Get-Acl -LiteralPath $Mae).GetOwner([System.Security.Principal.SecurityIdentifier]).Value
+        if ($DonosAceitos -notcontains $dono) { throw "$Mae já existe e o dono dela ($dono) não é um administrador" }
+        Set-Acl -LiteralPath $Mae -AclObject $acl
+    } else {
+        [void][System.IO.Directory]::CreateDirectory($Mae, $acl)
+    }
+    $pasta = Join-Path $Mae ($Prefixo + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    if (Test-Path -LiteralPath $pasta) { throw "$pasta já existe" }
+    [void][System.IO.Directory]::CreateDirectory($pasta, $acl)
+    return $pasta
+}
+
 function Copy-Conferido([string]$De, [string]$Para) {
     New-Item -ItemType Directory -Force -Path $Para | Out-Null
     Copy-Item -Path (Join-Path $De '*') -Destination $Para -Recurse -Force
@@ -231,7 +275,18 @@ $resolvido = Resolve-Path -LiteralPath $Instalador -ErrorAction SilentlyContinue
 if (-not $resolvido -or -not (Test-Path -LiteralPath $resolvido.Path -PathType Leaf)) { Stop-Troca "não achei o arquivo do instalador: $Instalador" }
 $Instalador = $resolvido.Path
 Write-Ok "instalador: $Instalador"
-Write-Info "SHA-256: $((Get-FileHash -LiteralPath $Instalador -Algorithm SHA256).Hash.ToLower())  (confira com o SHA256SUMS do build)"
+# SHA-256 contra o SHA256SUMS do build, que vem no mesmo artefato (zip) e fica ao lado do instalador.
+$somas = Join-Path (Split-Path -Parent $Instalador) 'SHA256SUMS'
+if (-not (Test-Path -LiteralPath $somas -PathType Leaf)) {
+    Exit-Explicando "não achei o SHA256SUMS do build ao lado do instalador ($somas). Extraia o zip do artefato inteiro: o SHA256SUMS vem junto. Sem ele não dá para saber se o instalador é o do build." $ComoRodar
+}
+$script:ShaEsperado = Get-ShaEsperado $somas (Split-Path -Leaf $Instalador)
+if (-not $script:ShaEsperado) { Exit-Explicando "o SHA256SUMS não tem linha para $(Split-Path -Leaf $Instalador)." }
+$shaInstalador = (Get-FileHash -LiteralPath $Instalador -Algorithm SHA256).Hash.ToLower()
+if ($shaInstalador -ne $script:ShaEsperado) {
+    Exit-Explicando "o SHA-256 do instalador não confere com o SHA256SUMS (esperado $script:ShaEsperado, deu $shaInstalador). Baixe de novo do build."
+}
+Write-Ok "SHA-256 confere com o SHA256SUMS: $shaInstalador"
 
 if (Get-Instalacao $NomeNovo) { Stop-Troca "o $NomeNovo já está instalado nesta máquina." }
 $velho = Get-Instalacao $NomeAntigo
@@ -254,13 +309,23 @@ if (-not (Test-Path -LiteralPath (Join-Path $Pastas[0].Antiga "$NomeAntigo.toml"
     Stop-Troca "não achei $NomeAntigo.toml (o arquivo do ID) na config da conta do serviço."
 }
 
-# Backup e log ficam numa pasta que só Administradores (S-1-5-32-544) e SYSTEM (S-1-5-18) leem:
-# a config tem as chaves da máquina e a senha permanente cifrada.
-$script:Backup = Join-Path $env:ProgramData ("$NomeNovo-troca\backup-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-New-Item -ItemType Directory -Force -Path $script:Backup | Out-Null
-& icacls.exe $script:Backup /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null
-if ($LASTEXITCODE -ne 0) { Stop-Troca 'não consegui restringir o acesso à pasta de backup.' }
+# Backup e log ficam numa pasta que só Administradores (S-1-5-32-544) e SYSTEM (S-1-5-18) abrem:
+# a config tem as chaves da máquina e a senha permanente cifrada. Donos aceitos para a pasta mãe:
+# Administradores, SYSTEM e quem está rodando (um administrador; depende da política de dono).
+$euSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+try {
+    $script:Backup = New-PastaSoAdmin (Join-Path $env:ProgramData "$NomeNovo-troca") ('backup-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) @('S-1-5-32-544', 'S-1-5-18', $euSid)
+} catch {
+    Stop-Troca "não consegui criar a pasta de backup protegida: $($_.Exception.Message)"
+}
 Start-Transcript -Path (Join-Path $script:Backup 'troca.log') | Out-Null
+# O instalador que vai rodar é uma cópia nesta pasta, conferida de novo pelo SHA-256: trocar o
+# arquivo da pasta de download depois da conferência não muda o que é instalado.
+$copiaInstalador = Join-Path $script:Backup (Split-Path -Leaf $Instalador)
+Copy-Item -LiteralPath $Instalador -Destination $copiaInstalador
+$shaCopia = (Get-FileHash -LiteralPath $copiaInstalador -Algorithm SHA256).Hash.ToLower()
+if ($shaCopia -ne $script:ShaEsperado) { Stop-Troca "o instalador mudou depois da conferência (SHA-256 $shaCopia). Nada foi alterado além do backup." }
+Write-Ok "cópia conferida do instalador: $copiaInstalador"
 
 Write-Passo '1. ID do RustDesk comum e parada do serviço'
 $servicoVelho = Get-Service -Name $NomeAntigo -ErrorAction SilentlyContinue
@@ -344,7 +409,7 @@ foreach ($p in $Pastas) {
 }
 
 Write-Passo "4. Instalação do $NomeNovo (--silent-install)"
-$null = Start-Process -FilePath $Instalador -ArgumentList '--silent-install' -PassThru
+$null = Start-Process -FilePath $copiaInstalador -ArgumentList '--silent-install' -PassThru
 $okInst = Wait-Ate {
     (Get-Instalacao $NomeNovo) -and ((Get-Service -Name $NomeNovo -ErrorAction SilentlyContinue) -and ((Get-Service -Name $NomeNovo).Status -eq 'Running'))
 } $TimeoutSec "a instalação do $NomeNovo e o serviço dele rodando"

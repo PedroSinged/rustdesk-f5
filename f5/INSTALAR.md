@@ -8,7 +8,11 @@ digitar. Os arquivos vêm do build do fork (aba Actions), sempre com o `SHA256SU
 Use o kit de instalação da F5. Ele instala o programa, aplica o modo de acesso e define a senha permanente.
 
 Para trocar o RustDesk comum pelo F5AcessoRemoto mantendo o mesmo ID, use o `f5/trocar-para-f5.ps1` (teste na
-Bancada). É preciso abrir o PowerShell como administrador e deixar o instalador na mesma pasta.
+Bancada). É preciso abrir o PowerShell como administrador e deixar o instalador na mesma pasta, junto com o
+`SHA256SUMS` do mesmo artefato (extraia o zip inteiro): o script confere o SHA-256 antes de mudar qualquer coisa e
+instala uma cópia conferida, de dentro da pasta de backup. O backup fica em `%ProgramData%\F5AcessoRemoto-troca\`, numa
+pasta com nome aleatório que já nasce só para Administradores e SYSTEM; se a pasta `F5AcessoRemoto-troca` existir e não
+for de um administrador (ou for uma junção), o script para.
 
 ## Linux (Debian e Ubuntu)
 

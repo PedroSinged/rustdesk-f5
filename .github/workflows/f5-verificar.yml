@@ -4,6 +4,8 @@
 #   sintaxe dos scripts, nada de segredo).
 # - "mutacoes" prova que a verificação pega erro: planta um defeito por regra numa cópia e
 #   confere que o f5/verificar.sh falha na regra certa (f5/testes/mutacoes.sh).
+# - "testes-macos" e "testes-windows" rodam os testes dos instaladores num macOS (bash 3.2) e num
+#   Windows (ACLs do backup do trocar-para-f5.ps1) de verdade, sem instalar nada.
 # - "token-do-cache" prova que o passo dos builds que tira o token do cache do ambiente não
 #   atrapalha as actions em JavaScript (upload dos pacotes).
 # Roda a cada push da f5/1.4.9 e também pela aba Actions (Run workflow). Só leitura, sem segredo.
@@ -77,6 +79,30 @@ jobs:
         run: |
           /bin/bash --version | head -1
           /bin/bash f5/testes/instalar-macos-teste.sh
+
+  # As partes do trocar-para-f5.ps1 que protegem a troca no Windows (o SHA256SUMS e a pasta do backup
+  # só para administradores), num Windows de verdade (as ACLs são do Windows), como administrador,
+  # que é como o script roda; e as mutações delas. Nada é instalado no runner.
+  testes-windows:
+    name: Teste do trocar-para-f5.ps1 no Windows
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Teste do trocar-para-f5.ps1
+        shell: powershell
+        env:
+          F5_EXIGIR_TUDO: "1"
+        run: |
+          $PSVersionTable.PSVersion.ToString()
+          powershell -NoProfile -ExecutionPolicy Bypass -File f5\testes\trocar-para-f5-teste.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File f5\testes\trocar-para-f5-teste.ps1 -Mutacoes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   mutacoes:
     name: Provar que a verificação pega erro
