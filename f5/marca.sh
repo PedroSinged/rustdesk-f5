@@ -23,7 +23,7 @@ MARCA="${F5_MARCA_DIR:-$RAIZ/f5/marca}"
 # Valores da F5 (decisões da F5, 22/12/2026)
 # ---------------------------------------------------------------------------------------------
 NOME="F5AcessoRemoto"                 # nome do programa: sem espaço e sem acento
-NOME_MIN="f5acessoremoto"             # Linux: pacote, binário, serviço, .desktop, PAM
+NOME_MIN="f5acessoremoto"             # Linux: pacote, binário, serviço, .desktop
 EMPRESA="F5 Soluções em TI"           # metadados (pode ter acento)
 SERVIDOR="remoto.f5solucoesemti.com"  # ID e relay, portas padrão 21116/21117
 API="https://remoto.f5solucoesemti.com"
@@ -272,7 +272,7 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 secao "Conferência inicial"
 [ -f Cargo.toml ] || falha "rode na raiz do repositório rustdesk-f5"
 [ -f libs/hbb_common/src/config.rs ] || falha "falta o submódulo: git submodule update --init libs/hbb_common"
-grep -q '^version = "1.4.9"' Cargo.toml || falha "este script foi conferido contra a tag 1.4.9; Cargo.toml tem outra versão (ver CLAUDE.md: como subir de versão)"
+grep -q '^version = "1.5.5"' Cargo.toml || falha "este script foi conferido contra a tag 1.5.5; Cargo.toml tem outra versão (ver CLAUDE.md: como subir de versão)"
 command -v perl >/dev/null || falha "precisa de perl"
 command -v cmp >/dev/null || falha "precisa de cmp"
 command -v base64 >/dev/null || falha "precisa de base64"
@@ -302,7 +302,7 @@ fi
 if [ -n "$faltam" ]; then
     falha "faltam arquivos da marca em $MARCA (ver f5/marca/LEIA-ME.md):$(printf '%b' "$faltam")"
 fi
-echo "   ok: código da 1.4.9 e arquivos da marca em $MARCA"
+echo "   ok: código da 1.5.5 e arquivos da marca em $MARCA"
 # AGPL-3.0: quem recebe o programa tem que chegar ao código-fonte do commit que gerou aquele
 # arquivo. O Sobre, a tela de instalação e o LEIA-ME do pacote apontam para este commit.
 COMMIT="$(git rev-parse --verify HEAD 2>/dev/null)" || COMMIT="${GITHUB_SHA:-}"
@@ -413,6 +413,30 @@ trocar "atualizador nunca baixa nem instala" src/updater.rs \
 fn check_update(manually: bool) -> ResultType<()> {
     // F5AcessoRemoto (f5/marca.sh): nunca baixa nem instala versão nova.
     return Ok(());'
+# 1.5.x: o macOS ganhou um atualizador próprio, que roda como root no serviço (LaunchDaemon) e
+# chama check_update_as_root uma vez por dia. Ele já pula cliente personalizado; aqui ele nem
+# começa.
+trocar "atualizador do macOS (root) não inicia" src/updater.rs \
+    'pub fn start_auto_update_macos() {' \
+    '#[allow(unreachable_code)]
+pub fn start_auto_update_macos() {
+    // F5AcessoRemoto (f5/marca.sh): sem atualizador automático no macOS (rodaria como root e
+    // trocaria o cliente da F5 pelo RustDesk oficial).
+    return;'
+# 1.5.x: quem busca, no GitHub do RustDesk, os metadados assinados da versão nova (para o
+# cartão de atualização e o botão de baixar). Nunca busca nada.
+trocar "atualização: nunca busca os metadados no GitHub do RustDesk" src/updater/artifact.rs \
+    'pub(super) fn verified_update_artifact_from_release_page_url(
+    update_url: &str,
+    query: &UpdateArtifactQuery<'"'"'_>,
+) -> ResultType<VerifiedUpdateArtifact> {' \
+    '#[allow(unreachable_code, unused_variables)]
+pub(super) fn verified_update_artifact_from_release_page_url(
+    update_url: &str,
+    query: &UpdateArtifactQuery<'"'"'_>,
+) -> ResultType<VerifiedUpdateArtifact> {
+    // F5AcessoRemoto (f5/marca.sh): nunca busca atualização no GitHub do RustDesk.
+    return Err(hbb_common::anyhow::anyhow!("F5AcessoRemoto: atualização desligada"));'
 # Interface: o cartão "nova versão" com o botão de baixar do rustdesk.com e o link de changelog.
 HOME_DART=flutter/lib/desktop/pages/desktop_home_page.dart
 trocar "interface: sem cartão de versão nova" "$HOME_DART" \
@@ -425,6 +449,35 @@ trocar "interface: sem link de download do rustdesk.com" "$HOME_DART" \
 trocar "interface: sem link de changelog do RustDesk" "$HOME_DART" \
     "'https://github.com/rustdesk/rustdesk/releases/tag/\${bind.mainGetNewVersion()}'" \
     "'' /* F5AcessoRemoto: sem changelog do RustDesk */"
+
+secao "Comum: WebRTC desligado (servidores STUN de fora)"
+# 1.5.x: conexão direta por WebRTC. O ICE dele fala com servidores STUN públicos
+# (DEFAULT_ICE_SERVERS em libs/hbb_common/src/webrtc.rs: Cloudflare, Google, antisip e Nextcloud),
+# o que mostra o IP da máquina a eles. Com servidor próprio a opção já começa desligada para
+# quem conecta, mas quem recebe a conexão responde ao WebRTC sem olhar a opção
+# (rendezvous_mediator.rs: "No enable-webrtc check here"). No F5AcessoRemoto, nenhum dos dois lados
+# usa WebRTC: a conexão segue pelo caminho da 1.4.9 (direta pelo servidor de ID ou relay da F5).
+trocar "WebRTC: quem conecta nunca oferece" src/common.rs \
+    'pub fn get_webrtc_enabled() -> bool {
+    config::option2bool(
+        keys::OPTION_ENABLE_WEBRTC,
+        &get_local_option(keys::OPTION_ENABLE_WEBRTC),
+    )
+}' \
+    'pub fn get_webrtc_enabled() -> bool {
+    // F5AcessoRemoto (f5/marca.sh): sem WebRTC (o ICE falaria com servidores STUN de fora).
+    false
+}'
+trocar "WebRTC: quem recebe a conexão nunca responde" src/rendezvous_mediator.rs \
+    '        let webrtc_viable = !ph.webrtc_sdp_offer.is_empty()' \
+    '        // F5AcessoRemoto (f5/marca.sh): nunca responde WebRTC (o ICE falaria com servidores
+        // STUN de fora). A conexão segue pelo caminho de sempre (direta ou pelo relay da F5).
+        let webrtc_viable = false
+            && !ph.webrtc_sdp_offer.is_empty()'
+trocar "WebRTC: sem a opção nas Configurações (Rede)" flutter/lib/desktop/pages/desktop_setting_page.dart \
+    '      if (!incomingOnly) ...webrtcOptions(context),' \
+    '      // F5AcessoRemoto (f5/marca.sh): sem WebRTC, então sem a opção (nem o atraso do relay).
+      if (false && !incomingOnly) ...webrtcOptions(context),'
 
 secao "Comum: textos (src/lang/*.rs)"
 # Troca "RustDesk" por "F5AcessoRemoto" só nos textos traduzidos (o segundo campo de cada par).
@@ -448,6 +501,8 @@ PERL_IDIOMA='
     }
     our $RE = qr/^(\s*\("((?:[^"\\]|\\.)*)",\s*")((?:[^"\\]|\\.)*)(")/m;
 '
+# A conferência de "já aplicado" usa o português do Brasil (src/lang/pt_BR.rs; era ptbr.rs na 1.4.9).
+[ -f src/lang/pt_BR.rs ] || falha "src/lang/pt_BR.rs não existe (o arquivo do português do Brasil mudou de nome?)"
 idioma_total=0
 idioma_arquivos=0
 for arq in src/lang/*.rs; do
@@ -468,7 +523,7 @@ for arq in src/lang/*.rs; do
 done
 if [ "$idioma_total" -gt 0 ]; then
     registrar "aplicado" "src/lang/*.rs" "\"RustDesk\" -> \"$NOME\" em $idioma_total texto(s) de $idioma_arquivos arquivo(s)"
-elif [ "$(contar src/lang/ptbr.rs "$NOME")" -gt 0 ]; then
+elif [ "$(contar src/lang/pt_BR.rs "$NOME")" -gt 0 ]; then
     registrar "já aplicado" "src/lang/*.rs" "\"RustDesk\" -> \"$NOME\" nos textos"
 else
     falha "src/lang: não achei nenhum \"RustDesk\" nos textos traduzidos"
@@ -518,7 +573,7 @@ secao "Comum: bandeja sem \"Parar serviço\" e crédito da F5 no Sobre"
 # próprio programa pede a senha de um usuário com sudo; no macOS, a senha de administrador).
 trocar "bandeja: sem \"Parar serviço\"" src/tray.rs \
     '    let hide_stop_service = crate::ui_interface::get_builtin_option(
-        hbb_common::config::keys::OPTION_HIDE_STOP_SERVICE,
+        keys::OPTION_HIDE_STOP_SERVICE,
     ) == "Y";' \
     '    // F5AcessoRemoto (f5/marca.sh): a bandeja nunca oferece "Parar serviço".
     let hide_stop_service = true;'
@@ -719,10 +774,12 @@ trocar "Dart: QR com link (celular) nos dois esquemas" flutter/lib/mobile/pages/
 # para o próximo terminal. Quem digita "<ID>@<servidor>" na tela de conexão não passa por aqui.
 trocar "Dart: link com outro servidor no ID (1/3: marca do terminal admin)" "$COMMON_DART" \
     '  bool? forceRelay;
+  var loginMethod = '"''"';
   for (int i = 0; i < args.length; i++) {' \
     '  bool? forceRelay;
   // F5AcessoRemoto (f5/marca.sh): o terminal admin só vale depois de conferir o ID (abaixo).
   bool f5TerminalAdmin = false;
+  var loginMethod = '"''"';
   for (int i = 0; i < args.length; i++) {'
 trocar "Dart: link com outro servidor no ID (2/3: terminal admin depois da conferência)" "$COMMON_DART" \
     "      case '--terminal-admin':
@@ -835,6 +892,11 @@ trocar "Runner.rc: ProductName" "$RC" \
 trocar "nome do executável (CMake)" flutter/windows/CMakeLists.txt \
     'set(BINARY_NAME "rustdesk")' \
     "set(BINARY_NAME \"$NOME\")"
+# 1.5.x: o executável também controla o serviço (--service-control, chamado pelo instalador);
+# a mensagem de erro sai no console.
+trocar "mensagem de erro do controle do serviço (service_control.h)" flutter/windows/runner/service_control.h \
+    'L"RustDesk service control failed with Windows error %lu\n",' \
+    "L\"$NOME service control failed with Windows error %lu\\n\","
 
 # MSI: o res/msi/preprocess.py já troca o nome no produto, nas telas e no License.rtf, e tira o
 # UpgradeCode do nome; aqui mudam os padrões dele, para o workflow chamar igual ao oficial.
@@ -927,15 +989,16 @@ trocar "instalador: funções do link rustdesk:// (de quem é, registrar, apagar
 
 $LINK_WIN_ANTES
     // F5AcessoRemoto (f5/marca.sh): rustdesk:// ao lado do esquema próprio (ver acima).
-    let f5_link_rustdesk = f5_cmds_registrar_link_rustdesk(exe);"
+    // O caminho vai escapado para o cmd, como o {nested_exe} do RustDesk (& e ^ no caminho).
+    let f5_link_rustdesk = f5_cmds_registrar_link_rustdesk(&escape_nested_cmd_ampersands(exe));"
 guardar LINK_WIN_REG <<'FIM'
-    reg add HKEY_CLASSES_ROOT\\{ext}\\shell\\open\\command /f /ve /t REG_SZ /d \"\\\"{exe}\\\" \\\"%%1\\\"\"
-    netsh advfirewall firewall add rule name=\"{app_name} Service\" dir=out action=allow program=\"{exe}\" enable=yes
+    reg add HKEY_CLASSES_ROOT\\{ext}\\shell\\open\\command /f /ve /t REG_SZ /d \"\\\"{nested_exe}\\\" \\\"%%1\\\"\"
+    reg add HKEY_CLASSES_ROOT\\.{ext} /f /v FIREWALLRULES /t REG_SZ /d \"{firewall_rules}\"
 FIM
 guardar LINK_WIN_REG_F5 <<'FIM'
-    reg add HKEY_CLASSES_ROOT\\{ext}\\shell\\open\\command /f /ve /t REG_SZ /d \"\\\"{exe}\\\" \\\"%%1\\\"\"
+    reg add HKEY_CLASSES_ROOT\\{ext}\\shell\\open\\command /f /ve /t REG_SZ /d \"\\\"{nested_exe}\\\" \\\"%%1\\\"\"
     {f5_link_rustdesk}
-    netsh advfirewall firewall add rule name=\"{app_name} Service\" dir=out action=allow program=\"{exe}\" enable=yes
+    reg add HKEY_CLASSES_ROOT\\.{ext} /f /v FIREWALLRULES /t REG_SZ /d \"{firewall_rules}\"
 FIM
 trocar "instalador: registra o rustdesk:// (get_after_install)" "$WIN_RS" \
     "$LINK_WIN_REG" \
@@ -994,7 +1057,7 @@ $LINK_MSI_COMP_F5"
 guardar LINK_MSI_FIM <<'FIM'
 		</DirectoryRef>
 
-	</Fragment>
+		<StandardDirectory Id="CommonAppDataFolder">
 FIM
 guardar LINK_MSI_FIM_F5 <<'FIM'
 		</DirectoryRef>
@@ -1009,7 +1072,7 @@ guardar LINK_MSI_FIM_F5 <<'FIM'
 			<Custom Action="F5ApagarLinkRustdesk" Before="RemoveFiles" Condition="Installed AND REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE AND F5_LINK_RUSTDESK ~&gt;&lt; &quot;\$(var.Product).exe&quot;" />
 		</InstallExecuteSequence>
 
-	</Fragment>
+		<StandardDirectory Id="CommonAppDataFolder">
 FIM
 trocar "MSI: busca de quem atende o rustdesk:// e ação de desinstalação (Regs.wxs)" "$REGS_WXS" \
     "$LINK_MSI_FIM" \
@@ -1025,7 +1088,7 @@ trocar "MSI: componente do link rustdesk:// no pacote (Package.wxs)" res/msi/Pac
 # =============================================================================================
 # No Linux o próprio programa procura tudo pelo nome em minúsculas: o serviço
 # ("systemctl enable f5acessoremoto"), os processos ("f5acessoremoto --server"),
-# /etc/f5acessoremoto/xorg.conf, /etc/pam.d/f5acessoremoto e ~/.config/f5acessoremoto.
+# /etc/f5acessoremoto/xorg.conf e ~/.config/f5acessoremoto.
 # Por isso o pacote inteiro muda de nome, não só o .desktop.
 secao "Linux: binário e janela"
 trocar "nome do binário (CMake)" flutter/linux/CMakeLists.txt \
@@ -1057,7 +1120,7 @@ trocar "deb: página" build.py \
 trocar "deb: descrição" build.py \
     'Description: A remote control software.' \
     "Description: $NOME - acesso remoto da $EMPRESA (baseado no RustDesk)."
-renomear "deb: pastas, serviço, ícones, .desktop e PAM (build_flutter_deb)" build.py \
+renomear "deb: pastas, serviço, ícones e .desktop (build_flutter_deb)" build.py \
     'def build_flutter_deb(' 'def build_deb_from_folder('
 
 secao "Linux: arquivos do pacote (novos, com o nome F5; os do RustDesk ficam)"
@@ -1067,7 +1130,7 @@ derivar "atalho (.desktop)" res/rustdesk.desktop "res/$NOME_MIN.desktop"
 # instalado, os dois .desktop pediriam o mesmo x-scheme-handler e o sistema escolheria um sem
 # perguntar (podendo tomar o link do RustDesk). O programa aceita o rustdesk:// se receber.
 derivar "atalho dos links $NOME_MIN:// (.desktop)" res/rustdesk-link.desktop "res/$NOME_MIN-link.desktop"
-derivar "PAM" res/pam.d/rustdesk.debian "res/pam.d/$NOME_MIN.debian"
+# (O PAM do Linux, res/pam.d/rustdesk.debian, saiu do RustDesk na 1.5.x com o modo headless: #15866.)
 renomear "deb: preinst" res/DEBIAN/preinst
 renomear "deb: postinst" res/DEBIAN/postinst
 renomear "deb: prerm" res/DEBIAN/prerm

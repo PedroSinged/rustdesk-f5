@@ -387,7 +387,7 @@ fi
 tem res/msi/preprocess.py "\"--app-name\", type=str, default=\"$F5_NOME\"" "MSI: o nome padrão do preprocess.py é $F5_NOME"
 
 # =============================================================================================
-regra 3 "servidor, relay, API e chave pública da F5; atualização automática desligada"
+regra 3 "servidor, relay, API e chave pública da F5; atualização automática e WebRTC desligados"
 CFG=libs/hbb_common/src/config.rs
 tem "$CFG" "pub static ref APP_NAME: RwLock<String> = RwLock::new(\"$F5_NOME\".to_owned());" "nome do programa: $F5_NOME"
 tem "$CFG" "pub const RENDEZVOUS_SERVERS: &[&str] = &[\"$F5_SERVIDOR\"];" "servidor de ID: $F5_SERVIDOR"
@@ -423,6 +423,20 @@ tem_perl src/updater.rs "fn check_update\(manually: bool\) -> ResultType<\(\)> \
 tem_perl flutter/lib/desktop/pages/desktop_home_page.dart 'Widget buildHelpCards\(String updateUrl\) \{\s*updateUrl = "";' \
     "a interface não mostra versão nova"
 nao_tem flutter/lib/desktop/pages/desktop_home_page.dart "https://rustdesk.com/download" "sem link de download do rustdesk.com"
+tem_perl src/updater.rs "pub fn start_auto_update_macos\(\) \{${RET}return;" "o atualizador do macOS (root) não inicia"
+tem_perl src/updater/artifact.rs "pub\(super\) fn verified_update_artifact_from_release_page_url\([^)]*\) -> ResultType<VerifiedUpdateArtifact> \{${RET}return Err\(" \
+    "a atualização nunca busca os metadados no GitHub do RustDesk"
+# WebRTC (1.5.x): o ICE falaria com servidores STUN de fora. Nenhum dos dois lados o usa.
+tem_perl src/common.rs "pub fn get_webrtc_enabled\(\) -> bool \{${RET}false\s*\}" "WebRTC: quem conecta nunca oferece"
+tem_perl src/rendezvous_mediator.rs "${RET}let webrtc_viable = false\s*&&" "WebRTC: quem recebe a conexão nunca responde"
+tem flutter/lib/desktop/pages/desktop_setting_page.dart "      if (false && !incomingOnly) ...webrtcOptions(context)," \
+    "WebRTC: a opção não aparece nas Configurações"
+busca grep -nE 'let webrtc_viable = ' src/rendezvous_mediator.rs
+if [ "$(wc -l < "$TMP/busca.txt")" -eq 1 ]; then
+    ok "WebRTC: só um ponto decide se responde"
+else
+    falha "WebRTC: mais de um ponto decide se responde (src/rendezvous_mediator.rs): $(head -3 "$TMP/busca.txt")"
+fi
 
 # =============================================================================================
 regra 4 "links: os dois esquemas aceitos em todo lugar; o rustdesk:// só toma o que é nosso; nenhum leva a outro servidor"
@@ -475,9 +489,9 @@ tem_perl "$WIN" 'fn f5_cmds_registrar_link_rustdesk\(exe: &str\) -> String \{\s*
     "Windows: na instalação, não registra se o rustdesk:// é de outro programa"
 tem_perl "$WIN" 'fn f5_cmds_apagar_link_rustdesk\(\) -> String \{\s*if f5_link_rustdesk_e_nosso\(\) != Some\(true\) \{\s*return "".to_owned\(\);' \
     "Windows: na desinstalação, só apaga se o rustdesk:// é nosso"
-tem_perl "$WIN" '(?s)fn get_after_install\([^)]*\) -> String \{.*?let f5_link_rustdesk = f5_cmds_registrar_link_rustdesk\(exe\);.*?\{f5_link_rustdesk\}.*?\n\}' \
+tem_perl "$WIN" '(?s)fn get_after_install\([^)]*\) -> String \{.*?let f5_link_rustdesk = f5_cmds_registrar_link_rustdesk\(&escape_nested_cmd_ampersands\(exe\)\);.*?\{f5_link_rustdesk\}.*?\n\}' \
     "Windows: get_after_install chama o registro do rustdesk://"
-tem_perl "$WIN" '(?s)fn get_before_uninstall\(kill_self: bool\) -> String \{.*?\{f5_apagar_link_rustdesk\}.*?f5_apagar_link_rustdesk = f5_cmds_apagar_link_rustdesk\(\),' \
+tem_perl "$WIN" '(?s)fn get_before_uninstall\(kill_self: bool\) -> ResultType<String> \{.*?\{f5_apagar_link_rustdesk\}.*?f5_apagar_link_rustdesk = f5_cmds_apagar_link_rustdesk\(\),' \
     "Windows: get_before_uninstall chama a remoção condicional"
 # Nenhum outro lugar grava ou apaga a chave rustdesk.
 busca git grep -nE 'CLASSES_ROOT\\\\+rustdesk\b|Classes\\\\+rustdesk\b' -- src ':(exclude)src/lang'
@@ -653,7 +667,7 @@ for wf in .github/workflows/f5-*.yml; do
         fi
     done < <(grep -E '^\s*(-\s*)?uses:' "$wf")
 done
-# O que fica com o build e o que ele baixa: credencial do checkout, token do cache, downloads.
+# O que fica com o build e o que ele baixa: credencial do checkout, cache, downloads.
 for wf in .github/workflows/f5-*.yml; do
     n_co="$(grep -cE '^\s*(-\s*)?uses:\s*actions/checkout@' "$wf")"
     n_pc="$(grep -cE '^\s*persist-credentials:\s*false\s*$' "$wf")"
@@ -662,11 +676,23 @@ for wf in .github/workflows/f5-*.yml; do
     elif [ "$n_co" != 0 ]; then
         ok "$wf: o token do checkout não fica no .git/config ($n_co checkout(s))"
     fi
-    # O token do cache (exportado para o vcpkg) sai do ambiente logo depois do vcpkg.
-    if grep -q "Install vcpkg dependencies" "$wf"; then
-        # shellcheck disable=SC2016  # $GITHUB_ENV é texto do workflow, não variável deste script
-        tem_perl "$wf" '(?s)      - name: Install vcpkg dependencies\r?\n(?:(?!\n      - name: ).)*\n      - name: Tirar o token do cache do ambiente \(F5\)\r?\n        shell: bash\r?\n        run: \|\r?\n          echo "ACTIONS_RUNTIME_TOKEN=" >> "\$GITHUB_ENV"\r?\n          echo "ACTIONS_CACHE_URL=" >> "\$GITHUB_ENV"\r?\n' \
-            "$wf: o token do cache sai do ambiente logo depois do vcpkg"
+    # Sem cache nos workflows: um binário distribuído não sai de um cache que outra execução
+    # gravou (é o modo dos builds que a flutter-build.yml da tag 1.5.5 publica). Sem cache, o
+    # token dele também não vai para o ambiente.
+    cache_ruim=""
+    grep -qE '^\s*(-\s*)?uses:\s*(actions/cache(/restore|/save)?|Swatinem/rust-cache)@' "$wf" && cache_ruim="$cache_ruim actions/cache ou rust-cache;"
+    grep -qE 'vcpkg-cache-(restore|save)' "$wf" && cache_ruim="$cache_ruim cache do vcpkg do RustDesk;"
+    grep -qE "exportVariable\('ACTIONS_(RUNTIME_TOKEN|CACHE_URL)'" "$wf" && cache_ruim="$cache_ruim exporta o token do cache;"
+    grep -qE 'x-gha' "$wf" && cache_ruim="$cache_ruim cache binário do vcpkg (x-gha);"
+    if grep -qE '^\s*(-\s*)?uses:\s*lukka/run-vcpkg@' "$wf" && ! grep -qE '^\s*doNotCache:\s*true\s*$' "$wf"; then
+        cache_ruim="$cache_ruim run-vcpkg sem doNotCache: true;"
+    fi
+    grep -qE '^\s*doNotCache:\s*(false|\$\{\{)' "$wf" && cache_ruim="$cache_ruim run-vcpkg com cache;"
+    grep -qE '^\s*cache:\s*(true|\$\{\{)' "$wf" && cache_ruim="$cache_ruim flutter-action com cache;"
+    if [ -n "$cache_ruim" ]; then
+        falha "$wf: usa cache:$cache_ruim"
+    else
+        ok "$wf: sem cache (nada que outra execução gravou entra no build)"
     fi
     # Nada instalado de repositório git sem commit fixo; git clone só com checkout de commit fixo.
     while IFS= read -r l; do

@@ -33,19 +33,26 @@ class _Bind {
 final bind = _Bind();
 
 class _Wm {
+  // 1.5.x: loginMethod = 'request-approval' pede a aprovação de quem está na máquina (sem senha).
   Future<void> newRemoteDesktop(String id,
-          {String? password, String? switchUuid, bool? forceRelay}) async =>
-      chamadas.add('remoto id=$id senha=$password relay=$forceRelay');
-  Future<void> newFileTransfer(String id, {String? password, bool? forceRelay}) async =>
-      chamadas.add('arquivos id=$id senha=$password relay=$forceRelay');
-  Future<void> newViewCamera(String id, {String? password, bool? forceRelay}) async =>
-      chamadas.add('camera id=$id senha=$password relay=$forceRelay');
+          {String loginMethod = '', String? password, String? switchUuid, bool? forceRelay}) async =>
+      chamadas.add('remoto id=$id senha=$password relay=$forceRelay${_metodo(loginMethod)}');
+  Future<void> newFileTransfer(String id,
+          {String loginMethod = '', String? password, bool? forceRelay}) async =>
+      chamadas.add('arquivos id=$id senha=$password relay=$forceRelay${_metodo(loginMethod)}');
+  Future<void> newViewCamera(String id,
+          {String loginMethod = '', String? password, bool? forceRelay}) async =>
+      chamadas.add('camera id=$id senha=$password relay=$forceRelay${_metodo(loginMethod)}');
   Future<void> newPortForward(String id, bool isRdp,
-          {String? password, bool? forceRelay}) async =>
-      chamadas.add('${isRdp ? "rdp" : "portas"} id=$id senha=$password relay=$forceRelay');
-  Future<void> newTerminal(String id, {String? password, bool? forceRelay}) async =>
-      chamadas.add('terminal id=$id senha=$password relay=$forceRelay');
+          {String loginMethod = '', String? password, bool? forceRelay}) async =>
+      chamadas.add(
+          '${isRdp ? "rdp" : "portas"} id=$id senha=$password relay=$forceRelay${_metodo(loginMethod)}');
+  Future<void> newTerminal(String id,
+          {String loginMethod = '', String? password, bool? forceRelay}) async =>
+      chamadas.add('terminal id=$id senha=$password relay=$forceRelay${_metodo(loginMethod)}');
 }
+
+String _metodo(String m) => m.isEmpty ? '' : ' metodo=$m';
 
 final rustDeskWinManager = _Wm();
 
@@ -67,13 +74,14 @@ class Get {
 }
 
 void connect(dynamic ctx, String id,
-        {bool isFileTransfer = false,
+        {String loginMethod = '',
+        bool isFileTransfer = false,
         bool isViewCamera = false,
         bool isTerminal = false,
         bool? forceRelay,
         String? password}) =>
     chamadas.add('celular: conectar id=$id arquivos=$isFileTransfer camera=$isViewCamera '
-        'terminal=$isTerminal relay=$forceRelay senha=$password');
+        'terminal=$isTerminal relay=$forceRelay senha=$password${_metodo(loginMethod)}');
 
 Future<void> esperar() async {
   for (var i = 0; i < 5; i++) {
@@ -129,6 +137,11 @@ Future<void> main() async {
     '$id?relay': ['remoto id=$id', 'relay=true'],
     '$id/r': ['remoto id=$id/r'],
     '$id?password=s%40nha': ['remoto id=$id', 'senha=s@nha'],
+    // 1.5.x: pedir aprovação descarta a senha do link.
+    '$id?request-approval=true': ['remoto id=$id senha=null', 'metodo=request-approval'],
+    '$id?request-approval=true&password=senhateste': ['remoto id=$id senha=null', 'metodo=request-approval'],
+    'terminal/$id?request-approval=true': ['terminal id=$id senha=null', 'metodo=request-approval'],
+    '$id@servidor.example?request-approval=true': ['tratado=false', '(nada)'],
     // Outro servidor no ID: recusado (nada abre, nada é ligado).
     '$id@servidor.example?key=chaveteste': ['tratado=false', '(nada)'],
     '$id/r@servidor.example': ['tratado=false', '(nada)'],
@@ -172,6 +185,7 @@ Future<void> main() async {
     ['--connect', '$id@servidor.example']: ['tratado=false', '(nada)'],
     ['--terminal-admin', '$id@servidor.example']: ['tratado=false', '(nada)'],
     ['--connect', '$id', '--password', 'p@ss']: ['tratado=true', 'remoto id=$id', 'senha=p@ss'],
+    ['--connect', '$id', '--password', 'p@ss', '--request-approval']: ['tratado=true', 'remoto id=$id senha=null', 'metodo=request-approval'],
     ['--terminal-admin', '$id']: ['tratado=true', 'setEnv IS_TERMINAL_ADMIN=Y', 'terminal id=$id'],
     ['RUSTDESK://$id@servidor.example']: ['tratado=false', '(nada)'],
   };

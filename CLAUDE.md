@@ -28,12 +28,13 @@ de usuário ou detalhe da rede da F5 no código, nos commits ou nos relatórios.
 
 - Roda o `marca.sh` numa cópia e prova as regras: marca inteira e idempotente; nada de "RustDesk"
   nem `rustdesk.com` no que o usuário vê, fora as exceções de `f5/verificar-excecoes.txt` (cada uma
-  com o motivo); servidor, relay, API e chave da F5; atualização desligada; os dois esquemas de link
+  com o motivo); servidor, relay, API e chave da F5; atualização e WebRTC desligados; os dois esquemas de link
   (`f5acessoremoto://` e `rustdesk://`) aceitos, e o registro do `rustdesk://` só tomando o que é
-  nosso; sintaxe dos scripts do `f5/` (com `shellcheck`); nada de segredo no `f5/` e nos workflows.
+  nosso; sintaxe dos scripts do `f5/` (com `shellcheck`); nada de segredo no `f5/` e nos workflows;
+  nenhum cache nos workflows.
 - `f5/testes/mutacoes.sh` planta um defeito por regra e confere que a verificação falha na regra
   certa. Teste errado se corrige, nunca se afrouxa.
-- O workflow `f5-verificar.yml` roda os dois a cada push da `f5/1.4.9` (não compila nada).
+- O workflow `f5-verificar.yml` roda os dois a cada push da `f5/1.5.5` (não compila nada).
 - Uma troca nova no `marca.sh` que mexe em texto, link, servidor ou registro: atualize a regra ou a
   exceção correspondente e rode a verificação.
 
@@ -45,18 +46,25 @@ de usuário ou detalhe da rede da F5 no código, nos commits ou nos relatórios.
 - Desligar o `secure_tcp` (`!key.is_empty()` em `src/client.rs`), trocar a chave que assina o
   `custom.txt`, baixar script ou patch de fora durante o build.
 - A atualização fica desligada no código (`check_software_update`, `do_check_software_update`,
-  `start_auto_update`, `check_update`): se uma delas voltar a rodar, a frota troca o cliente da F5
-  pelo RustDesk oficial.
+  `start_auto_update`, `check_update` e, desde a 1.5.x, `start_auto_update_macos` e
+  `verified_update_artifact_from_release_page_url`): se uma delas voltar a rodar, a frota troca o
+  cliente da F5 pelo RustDesk oficial.
+- WebRTC desligado dos dois lados (1.5.x): o ICE dele fala com servidores STUN de fora.
 - Nada que esconda o programa do antivírus, do módulo do banco ou do usuário: o acesso remoto da F5 é
   sempre visível.
 
 ## Branches, builds e versões
 
-- Uma branch `f5/<versão>` por tag do RustDesk (hoje `f5/1.4.9`). A `master` do fork não é usada.
+- Uma branch `f5/<versão>` por tag do RustDesk (hoje `f5/1.5.5`; a `f5/1.4.9` ficou congelada). A
+  `master` do fork não é usada.
 - Na branch ficam só os workflows `f5-*.yml` (os do RustDesk saem), todos com
-  `permissions: contents: read`, sem segredo e com as actions fixadas por commit. Os de build são só
-  `workflow_dispatch`; o `f5-verificar.yml` roda também no push (só lê e confere).
-- Os builds são disparados pelo dono do projeto, pela aba Actions. Não criar release nem tag.
+  `permissions: contents: read`, sem segredo, sem cache, com as actions fixadas por commit e uma
+  execução por vez. Os de build rodam pela aba Actions ou por push na branch própria
+  (`f5/build-windows`, `f5/build-linux`, `f5/build-macos`); o `f5-verificar.yml` roda no push da
+  `f5/<versão>` (só lê e confere).
+- Uma branch de build só anda para a frente (nunca `--force`), até um commit da `f5/<versão>` com o
+  `F5 - Verificar a marca` verde. Ordem: Windows, depois Linux, depois macOS. Não criar release nem tag.
+- Ninguém instala um pacote antes de o Claude conferir o arquivo.
 - Nada no servidor (`ssh`, `scp`) e nada nos outros sistemas da F5 (painel, agente).
 
 ### Como subir de versão
@@ -69,8 +77,7 @@ O passo a passo completo, com o que costuma quebrar, está em `f5/ATUALIZAR-BASE
 3. Compare os workflows `f5-*.yml` com os jobs da `.github/workflows/flutter-build.yml` da tag nova
    (versões de Rust, Flutter, LLVM, vcpkg, actions fixadas) e atualize. No `f5-verificar.yml`, troque
    a branch do push e a versão do Dart (a do Flutter novo).
-4. Troque a versão conferida no `f5/marca.sh` (`version = "1.4.9"` e o `LICENCA_URL`, que aponta para
-   a branch) e rode-o numa cópia limpa da tag nova. Cada trecho que não for achado é um ponto que
+4. Troque a versão conferida no `f5/marca.sh` (`version = "<versão>"`) e rode-o numa cópia limpa da tag nova. Cada trecho que não for achado é um ponto que
    mudou no RustDesk: leia o código novo e ajuste a troca, sem afrouxar a conferência.
 5. Rode o `f5/verificar.sh --na-copia` e o `f5/testes/mutacoes.sh`. Revise o
    `f5/verificar-excecoes.txt`: exceção que não acha mais nada é falha.

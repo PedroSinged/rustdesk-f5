@@ -1,11 +1,19 @@
 # F5: gera a ponte Flutter <-> Rust (flutter_rust_bridge) para os builds f5-windows, f5-linux e
-# f5-macos. Cópia do .github/workflows/bridge.yml da tag 1.4.9, só com a ponte padrão
-# (Flutter 3.22.3, artefato "bridge-artifact"); a ponte do Flutter 3.44 só serve ao Windows arm64,
-# que a F5 não compila. Não muda nada da marca: a ponte só lê src/flutter_ffi.rs.
+# f5-macos. Cópia do .github/workflows/bridge.yml da tag 1.5.5, com duas diferenças:
+# - sem cache nenhum (nem rust-cache, nem o da ponte, nem o do Flutter): é o modo que a
+#   flutter-build.yml da tag usa nos builds que publicam (use-cache: false), porque um binário
+#   distribuído não pode sair de um cache que outra execução gravou;
+# - a ponte do Flutter 3.44 (artefato "bridge-artifact-flutter-3.44") só é gerada quando o build
+#   pede (ponte-3-44: true): na F5, só o macOS arm64 usa o Flutter 3.44.
+# Não muda nada da marca: a ponte só lê src/flutter_ffi.rs.
 name: F5 - ponte flutter_rust_bridge (reutilizável)
 
 on:
   workflow_call:
+    inputs:
+      ponte-3-44:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,9 +25,19 @@ env:
 
 jobs:
   generate_bridge:
+    name: ponte (Flutter ${{ matrix.job.flutter-version }})
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          # A ponte padrão (Flutter 3.22.3), para tudo o que fica no Flutter 3.24.5.
+          - { flutter-version: "3.22.3", artifact-name: "bridge-artifact", sempre: true }
+          # A do Flutter 3.44 (macOS arm64).
+          - { flutter-version: "3.44.9", artifact-name: "bridge-artifact-flutter-3.44", sempre: false }
     steps:
       - name: Checkout source code
+        if: ${{ matrix.job.sempre || inputs.ponte-3-44 }}
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           submodules: recursive
@@ -27,6 +45,7 @@ jobs:
           persist-credentials: false
 
       - name: Install prerequisites
+        if: ${{ matrix.job.sempre || inputs.ponte-3-44 }}
         run: |
           sudo apt-get install ca-certificates -y
           sudo apt-get update -y
@@ -46,48 +65,49 @@ jobs:
             wget
 
       - name: Install Rust toolchain
+        if: ${{ matrix.job.sempre || inputs.ponte-3-44 }}
         uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
         with:
           toolchain: ${{ env.RUST_VERSION }}
           targets: x86_64-unknown-linux-gnu
           components: "rustfmt"
 
-      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-        with:
-          prefix-key: bridge-ubuntu-22.04
-
-      - name: Cache Bridge
-        id: cache-bridge
-        uses: actions/cache@6f8efc29b200d32929f49075959781ed54ec270c # v3
-        with:
-          path: /tmp/flutter_rust_bridge
-          key: bridge-3.22.3
-
       - name: Install flutter
+        if: ${{ matrix.job.sempre || inputs.ponte-3-44 }}
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: "stable"
-          flutter-version: "3.22.3"
-          cache: true
+          flutter-version: ${{ matrix.job.flutter-version }}
+          cache: false
 
       - name: Install flutter rust bridge deps
+        if: ${{ matrix.job.sempre || inputs.ponte-3-44 }}
         shell: bash
         run: |
           cargo install cargo-expand --version ${{ env.CARGO_EXPAND_VERSION }} --locked
           cargo install flutter_rust_bridge_codegen --version ${{ env.FLUTTER_RUST_BRIDGE_VERSION }} --features "uuid" --locked
-          # Default Flutter 3.22.3: extended_text 14 needs a newer Dart, so downgrade for resolution.
-          sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
-          pushd flutter && flutter pub get && popd
+          if [[ "${{ matrix.job.flutter-version }}" == "3.22.3" ]]; then
+            # Default Flutter 3.22.3: extended_text 14 needs a newer Dart, so downgrade for resolution.
+            sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
+            # O lock que o Flutter 3.22.3 resolve com essa troca (o mesmo da bridge.yml da tag).
+            git apply .github/patches/flutter_3.22_bridge_pubspec.lock.diff
+          else
+            # Flutter 3.44: o mesmo estado de código e de pubspec do build que vai usar a ponte.
+            bash .github/patches/apply_flutter_3.44_source_patches.sh
+          fi
+          pushd flutter && flutter pub get --enforce-lockfile && popd
 
       - name: Run flutter rust bridge
+        if: ${{ matrix.job.sempre || inputs.ponte-3-44 }}
         run: |
           ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
           cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
 
       - name: Upload Artifact
+        if: ${{ matrix.job.sempre || inputs.ponte-3-44 }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: bridge-artifact
+          name: ${{ matrix.job.artifact-name }}
           path: |
             ./src/bridge_generated.rs
             ./src/bridge_generated.io.rs

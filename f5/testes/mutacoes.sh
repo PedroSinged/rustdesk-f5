@@ -69,7 +69,7 @@ trocar_em() { # arquivo, código perl (s/.../.../)
 m1_alvo_sumiu() { trocar_em flutter/windows/CMakeLists.txt 's/set\(BINARY_NAME "rustdesk"\)/set(BINARY_NAME "rustdesk2")/' && fechar; }
 m1_nao_idempotente() { printf '\necho "# $(date +%%s%%N)" >> "res/$NOME_MIN.service"\n' >> f5/marca.sh; }
 m1_ja_aplicada() { bash f5/marca.sh > /dev/null; }
-m2_traducao() { trocar_em src/lang/ptbr.rs 's/^(\s*\("Website", "Website"\),)/$1\n        ("f5_mutacao", "veja https:\/\/rustdesk.com\/x"),/m' && fechar; }
+m2_traducao() { trocar_em src/lang/pt_BR.rs 's/^(\s*\("Website", "Website"\),)/$1\n        ("f5_mutacao", "veja https:\/\/rustdesk.com\/x"),/m' && fechar; }
 m2_texto_dart() { printf "\nfinal kF5Mutacao = 'Baixe o RustDesk';\n" >> flutter/lib/desktop/pages/desktop_home_page.dart && fechar; }
 m2_pacote() { trocar_em f5/marca.sh 's/(VALUE \\"ProductName\\", \\")\$NOME(\\")/$1RustDesk$2/'; }
 m2_excecao_sem_uso() { echo "src/common.rs | um texto que não existe em lugar nenhum | mutação" >> f5/verificar-excecoes.txt; }
@@ -78,6 +78,12 @@ m3_chave() { trocar_em f5/marca.sh 's/^CHAVE_PUBLICA="[^"]*"/CHAVE_PUBLICA="QUJD
 m3_api() { trocar_em f5/marca.sh 's/^API="https:\/\/remoto\.f5solucoesemti\.com"/API="https:\/\/api.example.invalid"/m'; }
 m3_atualizacao() { trocar_em f5/marca.sh 's/(pelo RustDesk oficial\)\.\n)    return;\x27/$1    let _ = 0;\x27/'; }
 m3_relay() { trocar_em src/rendezvous_mediator.rs 's/relay_server = provided_by_rendezvous_server;/relay_server = "relay.example.invalid:21117".to_owned();/' && fechar; }
+m3_atualiza_macos() { trocar_em f5/marca.sh 's/(trocaria o cliente da F5 pelo RustDesk oficial\)\.\n)    return;\x27/$1    let _ = 0;\x27/'; }
+m3_metadados() { trocar_em f5/marca.sh 's/    return Err\(hbb_common::anyhow::anyhow!\("F5AcessoRemoto: atualização desligada"\)\);/    let _ = 0;/'; }
+m3_webrtc_oferece() { trocar_em f5/marca.sh 's/(sem WebRTC \(o ICE falaria com servidores STUN de fora\)\.\n)    false\n/$1    true\n/'; }
+m3_webrtc_responde() { trocar_em f5/marca.sh 's/        let webrtc_viable = false\n/        let webrtc_viable = true\n/'; }
+m3_webrtc_opcao() { trocar_em f5/marca.sh 's/if \(false && !incomingOnly\) \.\.\.webrtcOptions/if (true \&\& !incomingOnly) ...webrtcOptions/'; }
+m3_webrtc_outro_ponto() { trocar_em src/rendezvous_mediator.rs 's/(    async fn spawn_webrtc_answerer\()/    #[allow(dead_code)]\n    fn f5_mutacao() -> bool {\n        let webrtc_viable = true;\n        webrtc_viable\n    }\n\n$1/' && fechar; }
 m4_dart_ponto() { trocar_em f5/marca.sh 's/    if \(f5IsUriLink\(url\) &&/    if (url.startsWith(bind.mainUriPrefixSync()) &&/'; }
 m4_rust_ponto() { trocar_em f5/marca.sh 's/crate::common::f5_is_uni_link\(&args\[0\]\)/args[0].starts_with(&crate::get_uri_prefix())/'; }
 m4_toma_link() { trocar_em f5/marca.sh 's/if f5_link_rustdesk_e_nosso\(\) == Some\(false\) \{/if false {/'; }
@@ -103,7 +109,8 @@ m6_arquivo() { echo "X=1" > f5/servidor.env; }
 m6_workflow() { trocar_em .github/workflows/f5-windows.yml 's/^  contents: read(\r?)$/  contents: write$1/m' && fechar; }
 m6_action() { trocar_em .github/workflows/f5-bridge.yml 's/actions\/checkout@[0-9a-f]{40}/actions\/checkout\@v4/' && fechar; }
 m6_credencial() { trocar_em .github/workflows/f5-windows.yml 's/\n          persist-credentials: false\r?\n/\n/' && fechar; }
-m6_token_cache() { trocar_em .github/workflows/f5-linux.yml 's/- name: Tirar o token do cache do ambiente \(F5\)/- name: Mostrar o ambiente/' && fechar; }
+m6_cache_vcpkg() { trocar_em .github/workflows/f5-windows.yml 's/doNotCache: true/doNotCache: false/' && fechar; }
+m6_cache_rust() { trocar_em .github/workflows/f5-windows.yml 's/(      - name: Install Rust toolchain\r?\n)/      - uses: Swatinem\/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2\n\n$1/' && fechar; }
 m6_download() { trocar_em .github/workflows/f5-windows.yml 's/if \(\$shaIdd -ne \$f5ShaIdd\)/if (\$shaIdd -ne \$shaIdd)/' && fechar; }
 m6_pip_git() { trocar_em .github/workflows/f5-linux.yml 's/appimage-builder\.git\@[0-9a-f]{40}/appimage-builder.git/' && fechar; }
 m7_sobre_ramo() { trocar_em f5/marca.sh 's{^FONTE_COMMIT_URL="\$FONTE_URL/tree/\$COMMIT"$}{FONTE_COMMIT_URL="\$FONTE_URL"}m'; }
@@ -123,6 +130,12 @@ MUTACOES=(
     "m3_api|3||o marca.sh põe outra API"
     "m3_atualizacao|3||o atualizador automático volta a rodar"
     "m3_relay|3||um relay fixo no código"
+    "m3_atualiza_macos|3||o atualizador do macOS (root) volta a rodar"
+    "m3_metadados|3||a atualização volta a buscar os metadados no GitHub do RustDesk"
+    "m3_webrtc_oferece|3||quem conecta volta a oferecer WebRTC"
+    "m3_webrtc_responde|3||quem recebe a conexão volta a responder WebRTC"
+    "m3_webrtc_opcao|3||a opção do WebRTC volta às Configurações"
+    "m3_webrtc_outro_ponto|3||um segundo ponto decide responder WebRTC"
     "m4_dart_ponto|4||o model.dart volta a aceitar só o esquema próprio"
     "m4_rust_ponto|4||o core_main.rs volta a aceitar só o esquema próprio"
     "m4_toma_link|4||o instalador registra o rustdesk:// mesmo sendo de outro programa"
@@ -143,7 +156,8 @@ MUTACOES=(
     "m6_workflow|6||um workflow com permissão de escrita"
     "m6_action|6||uma action sem commit fixado"
     "m6_credencial|6||um checkout de build deixa o token no .git/config"
-    "m6_token_cache|6||o token do cache fica no ambiente do build"
+    "m6_cache_vcpkg|6||o build do Windows volta a usar o cache do vcpkg"
+    "m6_cache_rust|6||o build do Windows volta a usar o cache do Rust"
     "m6_download|6||um zip baixado no build sem conferir o SHA-256"
     "m6_pip_git|6||o pip instala de um repositório git sem commit fixo"
     "m7_sobre_ramo|7||o Sobre aponta para o repositório, não para o commit"

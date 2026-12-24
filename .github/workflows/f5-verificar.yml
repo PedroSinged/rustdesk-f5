@@ -6,14 +6,12 @@
 #   confere que o f5/verificar.sh falha na regra certa (f5/testes/mutacoes.sh).
 # - "testes-macos" e "testes-windows" rodam os testes dos instaladores num macOS (bash 3.2) e num
 #   Windows (ACLs do backup do trocar-para-f5.ps1) de verdade, sem instalar nada.
-# - "token-do-cache" prova que o passo dos builds que tira o token do cache do ambiente não
-#   atrapalha as actions em JavaScript (upload dos pacotes).
-# Roda a cada push da f5/1.4.9 e também pela aba Actions (Run workflow). Só leitura, sem segredo.
+# Roda a cada push da f5/1.5.5 e também pela aba Actions (Run workflow). Só leitura, sem segredo.
 name: F5 - Verificar a marca
 
 on:
   push:
-    branches: ["f5/1.4.9"]
+    branches: ["f5/1.5.5"]
   workflow_dispatch:
 
 permissions:
@@ -132,52 +130,3 @@ jobs:
       - name: Mutações dos instaladores
         run: |
           bash f5/testes/mutacoes-instalador.sh
-
-  # Prova que o passo "Tirar o token do cache do ambiente (F5)" dos builds faz o que diz: depois
-  # dele, os passos "run" (onde roda o código de terceiros do build) não veem o token do cache, e
-  # as actions em JavaScript (upload dos pacotes, cache) continuam recebendo o token do runner.
-  # Nenhum valor do token é mostrado: só se ele está vazio ou não.
-  token-do-cache:
-    name: Token do cache fora dos passos run
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Exportar o token (como os builds fazem para o vcpkg)
-        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
-        with:
-          script: |
-            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
-            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
-
-      - name: Antes, o passo run vê o token
-        shell: bash
-        run: |
-          if [ -z "${ACTIONS_RUNTIME_TOKEN:-}" ]; then
-            echo "::error::o token exportado não chegou ao passo run: a prova abaixo não vale"
-            exit 1
-          fi
-
-      - name: Tirar o token do cache do ambiente (F5)
-        shell: bash
-        run: |
-          echo "ACTIONS_RUNTIME_TOKEN=" >> "$GITHUB_ENV"
-          echo "ACTIONS_CACHE_URL=" >> "$GITHUB_ENV"
-
-      - name: Depois, o passo run não vê o token
-        shell: bash
-        run: |
-          if [ -n "${ACTIONS_RUNTIME_TOKEN:-}" ] || [ -n "${ACTIONS_CACHE_URL:-}" ]; then
-            echo "::error::o token do cache continua no ambiente dos passos run"
-            exit 1
-          fi
-          echo "::notice::token do cache: fora do ambiente dos passos run"
-
-      - name: Depois, a action em JavaScript recebe o token do runner
-        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
-        with:
-          script: |
-            if (!process.env.ACTIONS_RUNTIME_TOKEN) {
-              core.setFailed('a action em JavaScript ficou sem o token: o upload dos pacotes falharia');
-            } else {
-              core.notice('token do cache: as actions em JavaScript continuam recebendo o do runner');
-            }

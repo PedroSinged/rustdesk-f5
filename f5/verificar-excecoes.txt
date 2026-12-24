@@ -10,11 +10,12 @@ flutter/lib/common.dart | launchUrl(Uri.parse('https://rustdesk.com')); | crédi
 flutter/lib/desktop/pages/desktop_setting_page.dart | 'Versão da F5 Soluções em TI, baseada no RustDesk (AGPL-3.0): ' | crédito: a linha da F5 no Sobre, com o link do código-fonte
 
 # --- Documentação técnica do RustDesk (o F5 usa o mesmo motor; a F5 não tem página equivalente) ---
-flutter/lib/desktop/pages/desktop_home_page.dart | 'https://rustdesk.com/docs/en/client/linux/#permissions-issue' | documentação: ajuda do aviso de permissão no Linux
 flutter/lib/desktop/pages/desktop_home_page.dart | link: 'https://rustdesk.com/docs/en/client/linux/#x11-required' | documentação: ajuda do aviso "precisa de X11" no Linux
 flutter/lib/desktop/pages/desktop_home_page.dart | link: 'https://rustdesk.com/docs/en/client/linux/#login-screen' | documentação: ajuda do aviso da tela de login no Linux
 src/client.rs | pub const SCRAP_X11_REF_URL: &str = "https://rustdesk.com/docs/en/manual/linux/#x11-required"; | documentação: ajuda do erro "precisa de X11" no Linux
 src/client.rs | link: "https://rustdesk.com/docs/en/manual/linux/#login-screen", | documentação: ajuda do erro "tela de login com Wayland" no Linux
+flutter/lib/desktop/pages/desktop_home_page.dart | ? 'https://rustdesk.com/docs/en/client/linux/#x11-required' | documentação: ajuda do aviso de captura DRM no Linux (só aparece com a feature drm, que o build da F5 não liga)
+flutter/lib/desktop/pages/desktop_home_page.dart | : 'https://rustdesk.com/docs/en/client/linux/#login-screen')); | documentação: ajuda do aviso de captura DRM no Linux (só aparece com a feature drm, que o build da F5 não liga)
 
 # --- Não aparece no F5 ---
 flutter/lib/desktop/pages/connection_page.dart | const url = "https://rustdesk.com/pricing"; | inalcançável: só o aviso de servidor público abre, e ele nunca aparece (using_public_server é falso; regra 2 confere)
@@ -24,24 +25,26 @@ flutter/windows/runner/main.cpp | std::wstring app_name = L"RustDesk"; | valor i
 src/whiteboard/linux.rs | .with_title("RustDesk whiteboard") | título de janela transparente, sem borda e fora da barra de tarefas (não aparece)
 src/whiteboard/macos.rs | .with_title("RustDesk whiteboard") | título de janela transparente, sem borda e fora da barra de tarefas (não aparece)
 src/whiteboard/windows.rs | .with_title("RustDesk whiteboard") | título de janela transparente, sem borda e fora da barra de tarefas (não aparece)
-src/plugin/callback_ext.rs | please contact the RustDesk team for support. | não entra no build: a feature plugin_framework não é ligada pelos workflows da F5
-src/plugin/manager.rs | crate::platform::elevate(args, "RustDesk wants to install then plugin") | não entra no build: a feature plugin_framework não é ligada pelos workflows da F5
-src/plugin/manager.rs | "RustDesk wants to uninstall the plugin", | não entra no build: a feature plugin_framework não é ligada pelos workflows da F5
-src/plugin/mod.rs | .join("RustDesk") | não entra no build: a feature plugin_framework não é ligada pelos workflows da F5
-src/platform/macos.rs | let mount_point = "/Volumes/RustDeskUpdate"; | atualização desligada (regra 3): o código que monta este volume não roda
+src/platform/macos.rs | echo "[root-update] RustDesk GUI process did not stop before bundle swap" | atualização desligada (regra 3): log do script de troca do app na atualização do macOS
+src/common.rs | "Update URL is not a RustDesk release tag URL: {}", | atualização desligada (regra 3): erro do código que confere a URL da atualização
+src/update_metadata.rs | const UPDATE_METADATA_SIGNATURE_CONTEXT: &[u8] = b"RustDesk update metadata v1\n"; | NÃO trocar: contexto da assinatura da atualização (trocar mudaria a conferência); a atualização fica desligada (regra 3)
+src/platform/windows.rs | "RustDesk service control failed: {}", | não entra no build: handle_service_control só existe sem a feature flutter (o Flutter usa o service_control.h, trocado pelo marca.sh)
+src/ipc/drm.rs | .name("RustDesk DRM display wake") | não entra no build: só existe com a feature drm-wake, que o build da F5 não liga (--no-drm)
 
 # --- Nomes internos e comparações (o usuário não vê) ---
 src/common.rs | hbb_common::config::APP_NAME.read().unwrap().eq("RustDesk") | comparação: is_rustdesk() pergunta se o programa é o RustDesk oficial
 src/common.rs | get_app_name() != "RustDesk" | comparação: is_custom_client() (no F5 é verdadeiro)
-src/common.rs | url.contains("rustdesk.com/") || url.ends_with("rustdesk.com") | comparação: is_public() reconhece o servidor público do RustDesk
 src/common.rs | "https://admin.rustdesk.com/api/login", | teste automático do RustDesk (mod tests)
 src/common.rs | "https://admin.rustdesk.com" | teste automático do RustDesk (mod tests)
+src/server/wayland.rs | "RustDesk cannot reach the desktop session on the remote device | chave de tradução enviada ao técnico: o translate() do lado dele troca RustDesk pelo nome do programa
+src/server/wayland.rs | "RustDesk could not obtain a usable screen from the XDG Desktop Portal | chave de tradução enviada ao técnico: o translate() do lado dele troca RustDesk pelo nome do programa
+src/server/wayland.rs | "RustDesk could not load a GStreamer component needed for screen capture ({})"; | chave de tradução enviada ao técnico: o translate() do lado dele troca RustDesk pelo nome do programa
+flutter/lib/models/rustdesk_terminal.dart | '[RustDeskTerminal] OSC 52 clipboard write requires interaction'); | linha de log (o debugPrint está na linha de cima)
+src/common.rs | host == "rustdesk.com" || host.ends_with(".rustdesk.com") | comparação: is_public() reconhece o servidor público do RustDesk
 src/lang.rs | if s.contains("RustDesk") | o próprio mecanismo que troca RustDesk pelo nome do programa nas traduções
 src/lang.rs | if !app_name.contains("RustDesk") { | o próprio mecanismo que troca RustDesk pelo nome do programa nas traduções
 src/lang.rs | s = s.replace("RustDesk", &app_name); | o próprio mecanismo que troca RustDesk pelo nome do programa nas traduções
 src/platform/macos.rs | s = s.replace("RustDesk", &crate::get_app_name()); | o mesmo mecanismo no macOS: troca RustDesk pelo nome do programa
-src/ipc/auth.rs | r"\\?\C:\Program Files\RustDesk\RustDesk.exe" | teste automático do RustDesk (mod tests)
-src/ipc/auth.rs | Some(std::ffi::OsStr::new("RustDesk")), | teste automático do RustDesk (mod tests)
 src/platform/windows.rs | .join("RustDesk") | nome interno de pasta de trabalho do cliente personalizado
 src/platform/windows.rs | .join("RustDeskCustomClientStaging") | nome interno de pasta de trabalho do cliente personalizado
 src/privacy_mode/win_topmost_window.rs | PRIVACY_WINDOW_CLASS: &'static str = "RustDeskPrivacyWindowClass"; | nome interno de classe de janela do modo privacidade (o programa e a DLL dele combinam por ele)
@@ -53,3 +56,19 @@ src/virtual_display_manager.rs | "RustDeskIddDriver Device\0" | nome do driver d
 flutter/macos/Runner/Base.lproj/MainMenu.xib | customClass="AppDelegate" customModule="RustDesk" | nome do módulo Swift do projeto (interno)
 flutter/macos/Runner/Base.lproj/MainMenu.xib | customClass="MainFlutterWindow" customModule="RustDesk" | nome do módulo Swift do projeto (interno)
 flutter/macos/Runner/MainFlutterWindow.swift | registrar(forPlugin: "RustDeskPlugin") | nome interno do canal do plugin nativo
+
+# --- Testes automáticos do RustDesk (mod tests e arquivos de teste; não entram no programa) ---
+src/platform/macos.rs | test_dir.join("RustDesk.app") | teste automático do RustDesk (mod tests)
+src/platform/macos.rs | test_dir.join("RustDesk.app/Contents/Frameworks/Test.framework") | teste automático do RustDesk (mod tests)
+src/platform/mod.rs | "RustDesk", | teste automático do RustDesk (mod tests: nomes de programa aceitos)
+src/platform/mod.rs | "RustDesk-2", | teste automático do RustDesk (mod tests: nomes de programa aceitos)
+src/platform/mod.rs | "1RustDesk", | teste automático do RustDesk (mod tests: nomes de programa aceitos)
+src/platform/mod.rs | "_RustDesk", | teste automático do RustDesk (mod tests: nomes de programa aceitos)
+src/platform/mod.rs | for app_name in ["", "Rust.Desk", "Rust Desk", "RüstDesk", "RustDesk;touch"] { | teste automático do RustDesk (mod tests: nomes recusados)
+src/platform/windows.rs | path: format!("SOFTWARE\\RustDesk\\{}", uuid::Uuid::new_v4()), | teste automático do RustDesk (mod tests)
+src/platform/windows/installer_handoff.rs | shortcut_bytes(r"C:\RustDesk.exe", Some("--tray"), None) | teste automático do RustDesk (mod tests)
+src/platform/windows/installer_shell.rs | escape_nested_cmd_ampersands(r"C:\A&^ B\RustDesk.exe"), | teste automático do RustDesk (mod tests)
+src/platform/windows/installer_shell.rs | r"C:\A^&^^ B\RustDesk.exe" | teste automático do RustDesk (mod tests)
+src/server.rs | format!("RustDesk-ipc-test-{}", std::process::id()); | teste automático do RustDesk (mod tests)
+src/server/wayland.rs | "RustDesk could not load a GStreamer component needed for screen capture ({pipewiresrc})" | teste automático do RustDesk (mod tests)
+src/trusted_devices/tests.rs | format!("RustDeskV2Test{}", uuid::Uuid::new_v4()); | teste automático do RustDesk (arquivo de testes)
