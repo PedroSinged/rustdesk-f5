@@ -103,11 +103,28 @@ tem() {
 nao_tem() {
     if [ ! -f "$1" ]; then
         falha "$3: $1 não existe"
-    elif grep -qF -- "$2" "$1"; then
-        falha "$3: ainda está em $1: $2"
-    else
-        ok "$3"
+        return
     fi
+    grep -qF -- "$2" "$1"
+    case $? in
+        0) falha "$3: ainda está em $1: $2" ;;
+        1) ok "$3" ;;
+        *) falha "$3: a busca em $1 deu erro" ;;
+    esac
+}
+# busca COMANDO...: roda uma busca (grep, git grep) e separa os três casos, para um erro nunca
+# passar por "não achei nada": 0 = achou (o que achou fica em $TMP/busca.txt), 1 = não achou,
+# 2 = a busca deu erro (e já registra a FALHA).
+busca() {
+    "$@" > "$TMP/busca.txt" 2> "$TMP/busca.err"
+    case $? in
+        0) return 0 ;;
+        1) return 1 ;;
+        *)
+            falha "a busca não rodou ($*): $(head -1 "$TMP/busca.err")"
+            return 2
+            ;;
+    esac
 }
 # tem_perl ARQUIVO REGEX ROTULO: a expressão (perl, arquivo inteiro numa string) tem que casar.
 tem_perl() {
@@ -335,11 +352,11 @@ tem_perl src/common.rs 'pub fn using_public_server\(\) -> bool \{\s*(?://[^\n]*\
 tem flutter/lib/desktop/pages/connection_page.dart 'final _svcIsUsingPublicServer = false.obs;' \
     "o rodapé começa sem o aviso de servidor público"
 # O título "RustDesk" da barra de abas só aparece com showTitle: true, que ninguém usa.
-if git grep -q "showTitle: true" -- flutter/lib; then
-    falha "alguém passou a usar showTitle: true (a barra de abas mostraria \"RustDesk\")"
-else
-    ok "a barra de abas nunca mostra o título \"RustDesk\" (showTitle é sempre falso)"
-fi
+busca git grep -n "showTitle: true" -- flutter/lib
+case $? in
+    0) falha "alguém passou a usar showTitle: true (a barra de abas mostraria \"RustDesk\"): $(head -1 "$TMP/busca.txt")" ;;
+    1) ok "a barra de abas nunca mostra o título \"RustDesk\" (showTitle é sempre falso)" ;;
+esac
 
 # 2c. MSI: as telas (.wxl) e a licença (License.rtf) têm "RustDesk" no código e só viram F5 no
 # build, pelo res/msi/preprocess.py. Aqui rodamos as mesmas funções dele numa cópia.
@@ -384,17 +401,17 @@ tem_perl src/rendezvous_mediator.rs 'fn get_relay_server\(&self, provided_by_ren
     "relay: sem endereço fixo (vem do servidor de ID da F5 ou do mesmo host, porta 21117)"
 tem src/common.rs "    \"$F5_API\".to_owned()" "API padrão: $F5_API"
 nao_tem src/common.rs '"https://admin.rustdesk.com".to_owned()' "API do RustDesk não é mais a padrão"
-if git grep -nF "$CHAVE_RUSTDESK" -- src libs flutter/lib > "$TMP/chave.txt" 2>/dev/null \
-    || git -C libs/hbb_common grep -nF "$CHAVE_RUSTDESK" > "$TMP/chave.txt" 2>/dev/null; then
-    falha "a chave do servidor público do RustDesk ainda está no código: $(head -3 "$TMP/chave.txt")"
-else
-    ok "a chave do servidor público do RustDesk não está em lugar nenhum"
-fi
-if grep -rnE "rs-(ny|sg|cn)\.rustdesk\.com" src libs/hbb_common/src flutter/lib > "$TMP/hosts.txt" 2>/dev/null; then
-    falha "servidor do RustDesk no código: $(head -3 "$TMP/hosts.txt")"
-else
-    ok "nenhum servidor do RustDesk (rs-ny, rs-sg, rs-cn) no código"
-fi
+# grep -r olha os arquivos como estão (depois do marca.sh), no repositório e no submódulo.
+busca grep -rnF -- "$CHAVE_RUSTDESK" src libs flutter/lib
+case $? in
+    0) falha "a chave do servidor público do RustDesk ainda está no código: $(head -3 "$TMP/busca.txt")" ;;
+    1) ok "a chave do servidor público do RustDesk não está em lugar nenhum" ;;
+esac
+busca grep -rnE "rs-(ny|sg|cn)\.rustdesk\.com" src libs flutter/lib
+case $? in
+    0) falha "servidor do RustDesk no código: $(head -3 "$TMP/busca.txt")" ;;
+    1) ok "nenhum servidor do RustDesk (rs-ny, rs-sg, rs-cn) no código" ;;
+esac
 # Atualização: cada função começa saindo, antes de qualquer consulta ou download.
 RET='\s*(?://[^\n]*\n\s*)*'
 tem_perl src/common.rs "pub fn check_software_update\(\) \{${RET}return;" "check_software_update não faz nada"
@@ -413,11 +430,11 @@ tem src/common.rs 'format!("{}://", get_app_name().to_lowercase())' "get_uri_pre
 tem src/common.rs 'pub const F5_URI_PREFIX_RUSTDESK: &str = "rustdesk://";' "Rust: esquema rustdesk:// declarado"
 tem_perl src/common.rs 'pub fn is_empty_uni_link\(arg: &str\) -> bool \{[^}]*f5_uni_link_sem_prefixo\(arg\)' "Rust: link vazio nos dois esquemas (is_empty_uni_link)"
 tem src/core_main.rs "if args.len() > 0 && crate::common::f5_is_uni_link(&args[0]) {" "Rust: link por argumento no Linux nos dois esquemas"
-if git grep -nE "starts_with\(&?(crate::)?get_uri_prefix\(\)|starts_with\(&prefix\)" -- src > "$TMP/prefixo.txt"; then
-    falha "Rust: ainda há comparação só com o esquema próprio: $(head -3 "$TMP/prefixo.txt")"
-else
-    ok "Rust: nenhuma comparação só com o esquema próprio"
-fi
+busca git grep -nE "starts_with\(&?(crate::)?get_uri_prefix\(\)|starts_with\(&prefix\)" -- src
+case $? in
+    0) falha "Rust: ainda há comparação só com o esquema próprio: $(head -3 "$TMP/busca.txt")" ;;
+    1) ok "Rust: nenhuma comparação só com o esquema próprio" ;;
+esac
 # Dart.
 tem flutter/lib/common.dart "const String kF5UriPrefixRustdesk = 'rustdesk://';" "Dart: esquema rustdesk:// declarado"
 n_cmp="$(git grep -c "startsWith(bind.mainUriPrefixSync())" -- flutter/lib | awk -F: '{s+=$2} END {print s+0}')"
@@ -460,8 +477,12 @@ tem_perl "$WIN" '(?s)fn get_after_install\([^)]*\) -> String \{.*?let f5_link_ru
 tem_perl "$WIN" '(?s)fn get_before_uninstall\(kill_self: bool\) -> String \{.*?\{f5_apagar_link_rustdesk\}.*?f5_apagar_link_rustdesk = f5_cmds_apagar_link_rustdesk\(\),' \
     "Windows: get_before_uninstall chama a remoção condicional"
 # Nenhum outro lugar grava ou apaga a chave rustdesk.
-if git grep -nE 'CLASSES_ROOT\\\\+rustdesk\b|Classes\\\\+rustdesk\b' -- src ':(exclude)src/lang' \
-    | grep -v "F5_CHAVE_LINK_RUSTDESK" > "$TMP/outros.txt"; then
+busca git grep -nE 'CLASSES_ROOT\\\\+rustdesk\b|Classes\\\\+rustdesk\b' -- src ':(exclude)src/lang'
+rc_chave=$?
+grep -v "F5_CHAVE_LINK_RUSTDESK" "$TMP/busca.txt" > "$TMP/outros.txt"
+if [ "$rc_chave" -eq 2 ]; then
+    : # a falha já foi registrada pela busca
+elif [ -s "$TMP/outros.txt" ]; then
     falha "Windows: outro lugar mexe na chave rustdesk: $(head -3 "$TMP/outros.txt")"
 else
     ok "Windows: só as funções da F5 mexem na chave rustdesk"
