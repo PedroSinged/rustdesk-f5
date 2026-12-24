@@ -371,12 +371,11 @@ preprocess.update_license_file(nome)
 preprocess.replace_app_name_in_langs(nome)
 PYEOF
     ) > "$TMP/msi.log" 2>&1; then
-        sobra_msi="$(grep -lE "RustDesk|rustdesk\.com" "$TMP"/msi/Package/Language/*.wxl "$TMP/msi/Package/License.rtf" 2>/dev/null || true)"
-        if [ -n "$sobra_msi" ]; then
-            falha "MSI: depois do preprocess.py ainda sobra RustDesk ou rustdesk.com em: $sobra_msi"
-        else
-            ok "MSI: telas e licença sem RustDesk e sem rustdesk.com depois do preprocess.py"
-        fi
+        busca grep -lE "RustDesk|rustdesk\.com" "$TMP"/msi/Package/Language/*.wxl "$TMP/msi/Package/License.rtf"
+        case $? in
+            0) falha "MSI: depois do preprocess.py ainda sobra RustDesk ou rustdesk.com em: $(tr '\n' ' ' < "$TMP/busca.txt")" ;;
+            1) ok "MSI: telas e licença sem RustDesk e sem rustdesk.com depois do preprocess.py" ;;
+        esac
     else
         falha "MSI: não consegui rodar as funções do preprocess.py: $(tail -3 "$TMP/msi.log")"
     fi
@@ -598,12 +597,12 @@ fi
 # =============================================================================================
 regra 6 "nada de segredo nem dado interno no f5/ nem nos workflows"
 mapfile -t ALVOS < <( { git ls-files -- f5 .github/workflows; git ls-files --others --exclude-standard -- f5 .github/workflows; } | sort -u)
-proibidos="$(printf '%s\n' "${ALVOS[@]}" | grep -Ei '(^|/)(\.env|.*\.(db|sqlite|pem|key|p12|pfx|jks|keystore|minisign)|id_ed25519.*|id_rsa.*|panel\.env|rclone\.conf|b2\.conf)$' || true)"
-if [ -n "$proibidos" ]; then
-    falha "arquivo que não pode estar aqui: $proibidos"
-else
-    ok "nenhum arquivo de chave, banco, .env ou configuração de servidor"
-fi
+printf '%s\n' "${ALVOS[@]}" > "$TMP/alvos.txt"
+busca grep -Ei '(^|/)(\.env(\..*)?|.*\.(env|db|sqlite|pem|key|p12|pfx|jks|keystore|minisign)|id_ed25519.*|id_rsa.*|panel\.env|rclone\.conf|b2\.conf)$' "$TMP/alvos.txt"
+case $? in
+    0) falha "arquivo que não pode estar aqui: $(tr '\n' ' ' < "$TMP/busca.txt")" ;;
+    1) ok "nenhum arquivo de chave, banco, .env ou configuração de servidor" ;;
+esac
 printf '%s\n' "${ALVOS[@]}" | perl -ne '
     use strict; use warnings;
     chomp(my $arq = $_);
