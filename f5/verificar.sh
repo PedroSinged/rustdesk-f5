@@ -213,8 +213,12 @@ perl -ne '
     }
     if ($v =~ /rustdesk\.com/i && $k ne "doc_mac_permission" && $k ne "doc_fix_wayland") {
         print "$ARGV: \"$k\" tem link do rustdesk.com\n";
-    }' src/lang/*.rs > "$TMP/lang.txt"
-if [ -s "$TMP/lang.txt" ]; then
+    }' src/lang/*.rs > "$TMP/lang.txt" 2> "$TMP/lang.err"
+rc_lang=$?
+# Busca que não roda (perl com erro) não pode passar por "não achei nada".
+if [ "$rc_lang" -ne 0 ]; then
+    falha "a busca nas traduções não rodou (perl saiu com $rc_lang): $(head -2 "$TMP/lang.err" | tr '\n' ' ')"
+elif [ -s "$TMP/lang.txt" ]; then
     falha "traduções com RustDesk ou rustdesk.com fora das chaves permitidas:"
     head -10 "$TMP/lang.txt" | sed 's/^/      /'
 else
@@ -304,7 +308,11 @@ F5_EXC="$EXC" F5_LISTA_COD="$TMP/arquivos-codigo.txt" F5_LISTA_PAC="$TMP/arquivo
         }
     }
     for my $x (@exc) { print "SEM_USO\t$x->[2]\n" unless $usada{$x->[2]}; }
-' > "$TMP/textos.txt"
+' > "$TMP/textos.txt" 2> "$TMP/textos.err"
+rc_textos=$?
+if [ "$rc_textos" -ne 0 ]; then
+    falha "a busca nos textos não rodou (perl saiu com $rc_textos): $(head -2 "$TMP/textos.err" | tr '\n' ' ')"
+fi
 if grep -q "^EXC_RUIM" "$TMP/textos.txt"; then
     falha "linhas de $EXC fora do formato \"arquivo | trecho | motivo\":"
     grep "^EXC_RUIM" "$TMP/textos.txt" | cut -f2 | head -5 | sed 's/^/      /'
@@ -586,7 +594,7 @@ printf '%s\n' "${ALVOS[@]}" | perl -ne '
         "token"                    => qr/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|sk-[A-Za-z0-9]{20,})/,
         "IP"                       => qr/\b(?!127\.0\.0\.1\b)(?!0\.0\.0\.0\b)(?!255\.255\.255\.255\b)(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b/,
         "caminho de usuário"       => qr{[A-Za-z]:\\+Users\\+(?!Public\b)[A-Za-z]|/home/(?!runner\b)[a-z][a-z0-9_-]+/|/Users/(?!runner\b|Shared\b)[A-Za-z][A-Za-z0-9._-]+/},
-        "e-mail"                   => qr/(?<![\w/])[A-Za-z][A-Za-z0-9._%+-]*@(?!users\.noreply\.github\.com|rustdesk\.com|\d+x\.)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?!example\b|invalid\b|test\b|localhost\b|png\b|svg\b|ico\b)[A-Za-z]{2,}\b/,
+        "e-mail"                   => qr/(?<![\w\/])[A-Za-z][A-Za-z0-9._%+-]*@(?!users\.noreply\.github\.com|rustdesk\.com|\d+x\.)[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?!example\b|invalid\b|test\b|localhost\b|png\b|svg\b|ico\b)[A-Za-z]{2,}\b/,
         "ID de máquina"            => qr/(?<![\w.:\/-])\d{9,10}(?![\w.:\/-])/,
         "senha escrita"            => qr/(?<![A-Za-z])(?i:senha|password|passwd|pwd)\s*[:=]\s*["\x27][^"\x27\s\$]{4,}["\x27]/,
         "segredo do servidor"      => qr/(?i:panel\.env|rclone\.conf|b2\.conf)/,
@@ -598,8 +606,11 @@ printf '%s\n' "${ALVOS[@]}" | perl -ne '
                 print "$r\t$arq:$.: $t\n";
             }
         }
-    }' > "$TMP/segredos.txt"
-if [ -s "$TMP/segredos.txt" ]; then
+    }' > "$TMP/segredos.txt" 2> "$TMP/segredos.err"
+rc_seg=$?
+if [ "$rc_seg" -ne 0 ]; then
+    falha "a busca de segredos não rodou (perl saiu com $rc_seg): $(head -2 "$TMP/segredos.err" | tr '\n' ' ')"
+elif [ -s "$TMP/segredos.txt" ]; then
     falha "possível segredo ou dado interno:"
     head -10 "$TMP/segredos.txt" | tr '\t' ' ' | sed 's/^/      /'
 else

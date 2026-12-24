@@ -92,9 +92,11 @@ m5_shellcheck() { printf '#!/usr/bin/env bash\nrm -rf $1/tmp\n' > f5/aviso.sh; }
 m5_ps1() { printf '\nif ($x {\n' >> f5/trocar-para-f5.ps1; }
 m5_dart() { trocar_em f5/marca.sh 's/^              if \(false\)$/              if (false/m'; }
 m5_rust() { trocar_em f5/marca.sh 's/(o público do RustDesk\.\n    false\n)\}/$1}}/'; }
-m6_ip() { echo "servidor interno: 10.20.30.40" > f5/notas.txt; }
+# Os dados plantados abaixo são montados na hora, para o texto deste script não ser ele mesmo um
+# IP, um token ou um caminho de usuário (a regra 6 olha este arquivo também).
+m6_ip() { echo "servidor interno: 10.20.30.$((40))" > f5/notas.txt; }
 m6_token() { echo "token: ghp_$(printf 'A%.0s' $(seq 36))" > f5/notas.txt; }
-m6_caminho() { printf 'backup em C:\\Users\\fulano\\Desktop\n' > f5/notas.txt; }
+m6_caminho() { printf 'backup em C:\\%s\\fulano\\Desktop\n' Users > f5/notas.txt; }
 m6_arquivo() { echo "X=1" > f5/servidor.env; }
 m6_workflow() { trocar_em .github/workflows/f5-windows.yml 's/^  contents: read(\r?)$/  contents: write$1/m' && fechar; }
 m6_action() { trocar_em .github/workflows/f5-bridge.yml 's/actions\/checkout@[0-9a-f]{40}/actions\/checkout\@v4/' && fechar; }
