@@ -100,6 +100,8 @@ m6_caminho() { printf 'backup em C:\\%s\\fulano\\Desktop\n' Users > f5/notas.txt
 m6_arquivo() { echo "X=1" > f5/servidor.env; }
 m6_workflow() { trocar_em .github/workflows/f5-windows.yml 's/^  contents: read(\r?)$/  contents: write$1/m' && fechar; }
 m6_action() { trocar_em .github/workflows/f5-bridge.yml 's/actions\/checkout@[0-9a-f]{40}/actions\/checkout\@v4/' && fechar; }
+m7_sobre_ramo() { trocar_em f5/marca.sh 's{^FONTE_COMMIT_URL="\$FONTE_URL/tree/\$COMMIT"$}{FONTE_COMMIT_URL="\$FONTE_URL"}m'; }
+m7_leiame_fora() { trocar_em .github/workflows/f5-windows.yml 's/\n            SignOutput\/LEIA-ME-[^\n]*//' && fechar; }
 
 #            nome                 regra  ferramenta  o que planta
 MUTACOES=(
@@ -132,6 +134,8 @@ MUTACOES=(
     "m6_arquivo|6||um arquivo .env no f5/"
     "m6_workflow|6||um workflow com permissão de escrita"
     "m6_action|6||uma action sem commit fixado"
+    "m7_sobre_ramo|7||o Sobre aponta para o repositório, não para o commit"
+    "m7_leiame_fora|7||o build do Windows não põe o LEIA-ME no artefato"
 )
 
 PEGOU=0

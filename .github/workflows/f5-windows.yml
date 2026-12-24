@@ -246,9 +246,11 @@ jobs:
           $msi = Get-ChildItem ./Package/bin/*/Release/en-us/Package.msi | Select-Object -First 1
           mv $msi.FullName ../../SignOutput/${{ env.F5_NOME }}-${{ env.VERSION }}-x86_64.msi
 
+      # AGPL-3.0: o LEIA-ME (gerado pelo f5/marca.sh) diz o commit e o link do código-fonte deste build.
       - name: SHA256SUMS
         shell: bash
         run: |
+          cp "LEIA-ME-${{ env.F5_NOME }}.txt" SignOutput/
           cd SignOutput
           sha256sum ${{ env.F5_NOME }}-* > SHA256SUMS
           echo "SHA-256 dos arquivos deste build:"
@@ -262,4 +264,5 @@ jobs:
             SignOutput/${{ env.F5_NOME }}-${{ env.VERSION }}-x86_64.exe
             SignOutput/${{ env.F5_NOME }}-${{ env.VERSION }}-x86_64.msi
             SignOutput/SHA256SUMS
+            SignOutput/LEIA-ME-${{ env.F5_NOME }}.txt
           if-no-files-found: error

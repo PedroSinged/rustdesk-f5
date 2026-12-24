@@ -251,6 +251,7 @@ jobs:
             ${{ env.F5_PACOTE }}-*.deb
             ${{ env.F5_PACOTE }}-*.rpm
             SHA256SUMS-deb-rpm
+            LEIA-ME-F5AcessoRemoto.txt
           if-no-files-found: error
 
   build-appimage:
@@ -295,6 +296,7 @@ jobs:
       - name: SHA256SUMS
         run: |
           cd appimage
+          cp ../LEIA-ME-F5AcessoRemoto.txt .   # AGPL-3.0: commit e link do código-fonte deste build
           ls -l *.AppImage
           sha256sum *.AppImage > SHA256SUMS-appimage
           echo "SHA-256 dos arquivos deste build:"
@@ -307,4 +309,5 @@ jobs:
           path: |
             appimage/*.AppImage
             appimage/SHA256SUMS-appimage
+            appimage/LEIA-ME-F5AcessoRemoto.txt
           if-no-files-found: error

@@ -35,7 +35,8 @@ AZUL_CLARO="324788"                   # azul F5 no tema claro
 AZUL_ESCURO="3B54A0"                  # azul F5 no tema escuro (e onde a interface tem uma cor só)
 COPYRIGHT="Copyright © 2026 $EMPRESA. Baseado no RustDesk, © Purslane Tech Pte. Ltd. (AGPL-3.0)."
 FONTE_URL="https://github.com/PedroSinged/rustdesk-f5"      # código-fonte deste fork (AGPL-3.0)
-LICENCA_URL="$FONTE_URL/blob/f5/1.4.9/LICENCE"
+# FONTE_COMMIT_URL e LICENCA_URL apontam para o commit exato que está sendo marcado: ficam na
+# "Conferência inicial", depois de ler o commit.
 
 # ---------------------------------------------------------------------------------------------
 # Ferramentas
@@ -302,6 +303,13 @@ if [ -n "$faltam" ]; then
     falha "faltam arquivos da marca em $MARCA (ver f5/marca/LEIA-ME.md):$(printf '%b' "$faltam")"
 fi
 echo "   ok: código da 1.4.9 e arquivos da marca em $MARCA"
+# AGPL-3.0: quem recebe o programa tem que chegar ao código-fonte do commit que gerou aquele
+# arquivo. O Sobre, a tela de instalação e o LEIA-ME do pacote apontam para este commit.
+COMMIT="$(git rev-parse --verify HEAD 2>/dev/null)" || COMMIT="${GITHUB_SHA:-}"
+[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || falha "não achei o commit que está sendo marcado (rode numa cópia do repositório git)"
+FONTE_COMMIT_URL="$FONTE_URL/tree/$COMMIT"
+LICENCA_URL="$FONTE_URL/blob/$COMMIT/LICENCE"
+echo "   ok: commit $COMMIT (o código-fonte deste build)"
 
 # =============================================================================================
 # COMUM (as três plataformas)
@@ -523,7 +531,8 @@ SOBRE_VERSAO=$(cat <<'FIM'
 FIM
 )
 SOBRE_F5=$(cat <<'FIM'
-              // F5AcessoRemoto (f5/marca.sh): de quem é esta versão e onde está o código (AGPL-3.0).
+              // F5AcessoRemoto (f5/marca.sh): de quem é esta versão e onde está o código deste
+              // build, no commit exato que o gerou (AGPL-3.0).
               Wrap(
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
@@ -532,16 +541,18 @@ SOBRE_F5=$(cat <<'FIM'
                   InkWell(
                       onTap: () {
                         launchUrlString(
-                            'https://github.com/PedroSinged/rustdesk-f5');
+                            '@FONTE_COMMIT_URL@');
                       },
                       child: Text(
-                        'github.com/PedroSinged/rustdesk-f5',
+                        'código-fonte (commit @COMMIT_CURTO@)',
                         style: linkStyle,
                       )),
                 ],
               ).marginSymmetric(vertical: 4.0),
 FIM
 )
+SOBRE_F5="${SOBRE_F5//@FONTE_COMMIT_URL@/$FONTE_COMMIT_URL}"
+SOBRE_F5="${SOBRE_F5//@COMMIT_CURTO@/${COMMIT:0:7}}"
 trocar "Sobre: linha da F5 abaixo da versão" flutter/lib/desktop/pages/desktop_setting_page.dart \
     "$SOBRE_VERSAO" \
     "$SOBRE_VERSAO
@@ -1096,6 +1107,23 @@ instalar_arquivo "ícone do app (mac-icon.png)" "$MARCA/icone-1024.png" res/mac-
 # Bandeja: o macOS usa a imagem como "template" (só o contorno/transparência conta).
 instalar_arquivo "ícone da bandeja (escuro)" "$MARCA/icone-64.png" res/mac-tray-dark-x2.png substitui
 instalar_arquivo "ícone da bandeja (claro)" "$MARCA/icone-64.png" res/mac-tray-light-x2.png substitui
+
+# =============================================================================================
+# LEIA-ME do pacote (AGPL-3.0)
+# =============================================================================================
+# Vai junto com os arquivos de cada build (os workflows f5-*.yml o põem no artefato): quem recebe o
+# programa acha nele o código-fonte do commit exato que gerou aquele arquivo.
+secao "Comum: LEIA-ME com o código-fonte deste build (AGPL-3.0)"
+VERSAO="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+{
+    printf '%s %s: o acesso remoto da %s, baseado no RustDesk.\n\n' "$NOME" "$VERSAO" "$EMPRESA"
+    printf 'Licença: GNU AGPL-3.0 (o texto completo está no arquivo LICENCE do código-fonte).\n\n'
+    printf 'Código-fonte exato deste build (commit %s):\n    %s\n\n' "$COMMIT" "$FONTE_COMMIT_URL"
+    printf 'Licença, no mesmo commit:\n    %s\n\n' "$LICENCA_URL"
+    printf 'O que a F5 muda no RustDesk está todo no arquivo f5/marca.sh desse commit.\n'
+    printf 'Código original: https://github.com/rustdesk/rustdesk (tag %s).\n' "$VERSAO"
+} > "$TMP_DIR/LEIA-ME.txt"
+instalar_arquivo "LEIA-ME do pacote (código-fonte deste commit)" "$TMP_DIR/LEIA-ME.txt" "LEIA-ME-$NOME.txt" novo
 
 # =============================================================================================
 # Resumo

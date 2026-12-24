@@ -187,4 +187,5 @@ jobs:
           path: |
             ${{ env.F5_NOME }}-${{ env.VERSION }}-${{ matrix.job.arch }}.dmg
             SHA256SUMS-${{ matrix.job.arch }}
+            LEIA-ME-${{ env.F5_NOME }}.txt
           if-no-files-found: error

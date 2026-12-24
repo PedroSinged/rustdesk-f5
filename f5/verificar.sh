@@ -16,7 +16,9 @@
 #      e o registro do rustdesk:// só toma o que é nosso;
 #   5. os .sh e .ps1 do f5/ passam na análise de sintaxe (e no shellcheck), e o Dart e o Rust
 #      trocados pelo marca.sh continuam válidos (só o parser, sem compilar);
-#   6. não há segredo nem dado interno no f5/ nem nos workflows.
+#   6. não há segredo nem dado interno no f5/ nem nos workflows;
+#   7. AGPL-3.0: o Sobre, a tela de instalação e o LEIA-ME do pacote levam ao código-fonte do
+#      commit exato que gerou o programa.
 #
 # Precisa de: bash, git, perl, sha256sum (ou shasum). Ferramentas extras: shellcheck, pwsh (ou o
 # powershell.exe do Windows), dart (ou F5_DART=/caminho/do/dart), rustfmt e python3. Sem uma
@@ -648,6 +650,33 @@ for wf in .github/workflows/f5-*.yml; do
             falha "$wf: action sem commit fixado: $uso"
         fi
     done < <(grep -E '^\s*(-\s*)?uses:' "$wf")
+done
+
+# =============================================================================================
+regra 7 "AGPL-3.0: quem recebe o programa chega ao código do commit que o gerou"
+F5_FONTE="https://github.com/PedroSinged/rustdesk-f5"   # o fork público (fica aqui, separado do marca.sh)
+if ! COMMIT_AQUI="$(git rev-parse --verify HEAD 2>/dev/null)"; then
+    falha "não consegui ler o commit desta cópia"
+fi
+tem LICENCE "GNU AFFERO GENERAL PUBLIC LICENSE" "a licença do repositório é a AGPL-3.0 (LICENCE)"
+SET=flutter/lib/desktop/pages/desktop_setting_page.dart
+tem "$SET" "'$F5_FONTE/tree/$COMMIT_AQUI'" "Sobre: o link do código-fonte é o deste commit"
+tem "$SET" "'código-fonte (commit ${COMMIT_AQUI:0:7})'" "Sobre: mostra o commit"
+tem "$SET" "'Versão da F5 Soluções em TI, baseada no RustDesk (AGPL-3.0): '" "Sobre: diz que é baseado no RustDesk, sob a AGPL-3.0"
+tem flutter/lib/desktop/pages/install_page.dart "'$F5_FONTE/blob/$COMMIT_AQUI/LICENCE'" "instalação: o acordo de licença é a LICENCE deste commit"
+LEIAME="LEIA-ME-$F5_NOME.txt"
+tem "$LEIAME" "$F5_FONTE/tree/$COMMIT_AQUI" "LEIA-ME do pacote: o código-fonte deste commit"
+tem "$LEIAME" "$F5_FONTE/blob/$COMMIT_AQUI/LICENCE" "LEIA-ME do pacote: a licença deste commit"
+# Cada build põe o LEIA-ME no artefato (o Linux tem dois: deb/rpm e AppImage).
+for par in windows:1 linux:2 macos:1; do
+    wf=".github/workflows/f5-${par%%:*}.yml"
+    n="$(grep -c "LEIA-ME-" "$wf" 2>/dev/null)"
+    n_upload="$(perl -0777 -ne 'my $n = () = /upload-artifact\@[^\n]*\n(?:[^\n]*\n){0,8}?[^\n]*LEIA-ME-/g; print $n' "$wf")"
+    if [ "${n_upload:-0}" -ge "${par##*:}" ]; then
+        ok "$wf: o LEIA-ME vai no artefato do build"
+    else
+        falha "$wf: o LEIA-ME não vai em todos os artefatos (achei em ${n_upload:-0} de ${par##*:}; menções: ${n:-0})"
+    fi
 done
 
 # =============================================================================================
