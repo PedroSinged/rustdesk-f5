@@ -12,6 +12,10 @@
     0. Confere o SHA-256 do instalador contra o SHA256SUMS do build (os dois vêm no zip do
        artefato; o SHA256SUMS fica ao lado do instalador). O instalador que roda é uma cópia
        conferida de novo, dentro da pasta de backup.
+    0b. Recusa uma máquina em "acesso sob demanda" (o Agente F5 só liga o RustDesk durante o
+       atendimento): manda desmarcar no painel antes. O sinal é o arquivo do agente
+       (%ProgramData%\F5\Agente\rustdesk_access.json); sem um Agente F5 0.2.12 ou mais novo que
+       diga que não é, pergunta.
     1. Lê o ID do RustDesk comum (pelo serviço) e para o serviço e os processos dele.
     2. Faz backup com data das pastas de config (em %ProgramData%\F5AcessoRemoto-troca,
        só Administradores e SYSTEM leem) e copia a config da conta do serviço e a do usuário
@@ -37,7 +41,7 @@
     (no PowerShell aberto como administrador, com o instalador na mesma pasta do script)
 
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File .\trocar-para-f5.ps1 -Instalador .\F5AcessoRemoto-1.4.9-x86_64.exe
+    powershell -ExecutionPolicy Bypass -File .\trocar-para-f5.ps1 -Instalador .\F5AcessoRemoto-1.5.5-x86_64.exe
 #>
 [CmdletBinding()]
 param(
@@ -83,7 +87,7 @@ $ComoRodar = @(
     '     "Executar como administrador") e rode:',
     "       powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`"",
     '     Com o instalador em outra pasta, diga qual é:',
-    "       powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Instalador `"C:\caminho\F5AcessoRemoto-1.4.9-x86_64.exe`""
+    "       powershell -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Instalador `"C:\caminho\F5AcessoRemoto-1.5.5-x86_64.exe`""
 )
 # Para antes de mudar qualquer coisa: explica, espera uma tecla e sai.
 function Exit-Explicando([string]$Motivo, [string[]]$Mais = @()) {
@@ -247,6 +251,59 @@ function Copy-Conferido([string]$De, [string]$Para) {
 }
 
 # ------------------------------------------------------------------------------------------
+# Acesso sob demanda: numa máquina marcada no painel, o Agente F5 deixa o serviço do RustDesk
+# parado e só o liga durante o atendimento. A troca ligaria o serviço (para ler o ID) e
+# instalaria o F5AcessoRemoto com início automático: quebraria isso. Então a troca recusa, e
+# manda desmarcar no painel antes (o agente devolve o RustDesk ao normal e apaga o arquivo).
+# O sinal confiável é o arquivo do agente (docs/acesso-sob-demanda.md do agente-f5): existe
+# numa máquina sob demanda, e um arquivo ilegível conta como sob demanda. Sem agente que
+# conheça o sob demanda (0.2.12 ou mais novo), a ausência do arquivo não prova nada: pergunta.
+$AgenteServico = 'AgenteSuporteF5'
+$AgenteVersaoMinima = [version]'0.2.12'
+$AgenteArquivoSobDemanda = Join-Path $env:ProgramData 'F5\Agente\rustdesk_access.json'
+
+# A decisão, sem tocar em nada (testada em f5/testes/trocar-para-f5-teste.ps1):
+# 'sim' (é sob demanda: recusa), 'nao' (não é: segue) ou 'nao-sei' (pergunta).
+function Get-DecisaoSobDemanda([bool]$ArquivoExiste, [bool]$AgenteInstalado, [string]$VersaoAgente, [string]$InicioServico) {
+    if ($ArquivoExiste) { return 'sim' }
+    $versao = $null
+    if ($VersaoAgente -match '(\d+)\.(\d+)\.(\d+)') { $versao = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" }
+    if ($AgenteInstalado -and $null -ne $versao -and $versao -ge $AgenteVersaoMinima -and $InicioServico -eq 'Auto') { return 'nao' }
+    return 'nao-sei'
+}
+
+# Os fatos da máquina, só lendo (o agente roda "version", como o kit do cliente faz).
+function Get-FatosSobDemanda {
+    $arquivo = $false
+    try { $arquivo = [System.IO.File]::Exists($AgenteArquivoSobDemanda) -or (Test-Path -LiteralPath $AgenteArquivoSobDemanda) } catch { $arquivo = $true }
+    $instalado = $false
+    $versao = ''
+    $svc = Get-CimInstance Win32_Service -Filter "Name='$AgenteServico'" -ErrorAction SilentlyContinue
+    if ($null -ne $svc) {
+        $instalado = $true
+        $exe = [string]$svc.PathName
+        if ($exe -match '^\s*"([^"]+)"') { $exe = $Matches[1] } elseif ($exe -match '^\s*(\S+)') { $exe = $Matches[1] }
+        if ($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            $versao = ((Invoke-Cli $exe 'version' 20) -split "`r?`n")[0]
+        }
+    }
+    $inicio = ''
+    $rd = Get-CimInstance Win32_Service -Filter "Name='$NomeAntigo'" -ErrorAction SilentlyContinue
+    if ($null -ne $rd) { $inicio = [string]$rd.StartMode }
+    return [pscustomobject]@{ Arquivo = $arquivo; AgenteInstalado = $instalado; VersaoAgente = $versao; InicioServico = $inicio }
+}
+
+$MsgSobDemanda = @(
+    '',
+    'Esta máquina está em "acesso sob demanda": o Agente F5 só liga o RustDesk durante o atendimento,',
+    'e a troca ligaria o serviço e o deixaria com início automático.',
+    'Antes de trocar:',
+    '  1. No painel, desmarque "acesso sob demanda" nesta máquina.',
+    "  2. Espere o Agente F5 devolver o RustDesk ao normal (início Automático e ligado; o arquivo $AgenteArquivoSobDemanda some).",
+    '  3. Rode este script de novo.'
+)
+
+# ------------------------------------------------------------------------------------------
 Write-Host "Troca do RustDesk comum pelo $NomeNovo, mantendo o ID (teste na Bancada)" -ForegroundColor Cyan
 
 Write-Passo 'Conferência inicial'
@@ -308,6 +365,23 @@ foreach ($p in $Pastas) {
 if (-not (Test-Path -LiteralPath (Join-Path $Pastas[0].Antiga "$NomeAntigo.toml"))) {
     Stop-Troca "não achei $NomeAntigo.toml (o arquivo do ID) na config da conta do serviço."
 }
+
+# Acesso sob demanda (ver Get-DecisaoSobDemanda): antes de mudar qualquer coisa.
+$fatos = Get-FatosSobDemanda
+switch (Get-DecisaoSobDemanda $fatos.Arquivo $fatos.AgenteInstalado $fatos.VersaoAgente $fatos.InicioServico) {
+    'sim' { Exit-Explicando 'esta máquina está em "acesso sob demanda" (o Agente F5 cuida do serviço do RustDesk).' $MsgSobDemanda }
+    'nao' { Write-Ok "não é uma máquina sob demanda (Agente F5 $($fatos.VersaoAgente), sem o arquivo do sob demanda; serviço do RustDesk com início $($fatos.InicioServico))" }
+    default {
+        if (-not $fatos.AgenteInstalado) { Write-Aviso "o Agente F5 ($AgenteServico) não está nesta máquina: não dá para saber se ela está em acesso sob demanda." }
+        else { Write-Aviso "o Agente F5 desta máquina ($(if ($fatos.VersaoAgente) { $fatos.VersaoAgente } else { 'versão não lida' })) não diz se ela está em acesso sob demanda (precisa da $AgenteVersaoMinima ou mais nova)." }
+        if ($fatos.InicioServico -and $fatos.InicioServico -ne 'Auto') { Write-Aviso "o serviço do RustDesk está com início $($fatos.InicioServico) (o sob demanda deixa em Manual)." }
+        if (Read-SimNao '   Esta máquina está marcada "acesso sob demanda" no painel? (S/N)') {
+            Exit-Explicando 'você respondeu que a máquina está em "acesso sob demanda".' $MsgSobDemanda
+        }
+        Write-Ok 'você respondeu que a máquina não está em acesso sob demanda.'
+    }
+}
+
 
 # Backup e log ficam numa pasta que só Administradores (S-1-5-32-544) e SYSTEM (S-1-5-18) abrem:
 # a config tem as chaves da máquina e a senha permanente cifrada. Donos aceitos para a pasta mãe:

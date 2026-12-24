@@ -14,6 +14,10 @@ instala uma cópia conferida, de dentro da pasta de backup. O backup fica em `%P
 pasta com nome aleatório que já nasce só para Administradores e SYSTEM; se a pasta `F5AcessoRemoto-troca` existir e não
 for de um administrador (ou for uma junção), o script para.
 
+**Máquina em "acesso sob demanda"** (o Agente F5 só liga o programa durante o atendimento): o script recusa e manda
+desmarcar no painel antes. Depois que o agente devolve o RustDesk ao normal (início Automático e ligado), rode de novo.
+Sem um Agente F5 0.2.12 ou mais novo na máquina, o script não tem como saber e pergunta.
+
 ## Linux (Debian e Ubuntu)
 
 1. Baixe do build o `f5acessoremoto-<versão>-x86_64.deb` e o `SHA256SUMS-deb-rpm`, para a mesma pasta.
@@ -47,7 +51,7 @@ SHA-256 que o script mostra com o que a F5 anotou para o build.
 linha de comando. Enquanto o comando roda (menos de um segundo), outro usuário logado na máquina poderia vê-la na lista
 de processos. Por isso o script avisa e para se houver outro usuário logado. Também dá para escolher o modo 2.
 
-**X11 e Wayland.**
+### X11 e Wayland
 
 - **X11**: tudo funciona sem ninguém ajudar, inclusive a tela de login quando ela também é X11.
 - **Wayland**: cada conexão precisa que a pessoa da máquina aceite o compartilhamento de tela, e a tela de login com
@@ -100,6 +104,12 @@ Sem ninguém logado no Mac, o script não roda: alguém precisa abrir o app e li
 - nas pastas dos usuários, quem copia a configuração é o próprio usuário. Uma pasta que passa por link simbólico fica de
   fora;
 - usa só os comandos das pastas do sistema.
+
+### Permissões do macOS
+
+Sem as duas permissões do passo 4.3, o técnico conecta mas não vê a tela (**Gravação de Tela**) ou não consegue mexer
+(**Acessibilidade**). Elas ficam em **Ajustes do Sistema > Privacidade e Segurança**, com o F5AcessoRemoto ligado nas
+duas. Só a pessoa na frente do Mac consegue ligar; depois de ligar, feche e abra o app de novo.
 
 ## Voltar ao RustDesk comum
 

@@ -663,6 +663,33 @@ trocar "Windows: título da caixa de saída dos comandos" src/platform/windows.r
     '    let caption = "RustDesk Output"' \
     "    let caption = \"$NOME Output\""
 
+secao "Comum: links de documentação que o f5/INSTALAR.md responde"
+# Os links de ajuda do RustDesk levam à documentação dele. Onde o f5/INSTALAR.md deste commit
+# responde o assunto, o link vai para ele (decisão de 24/12/2026); os outros ficam (exceções da
+# regra 2): X11 e Wayland no Linux, a tela de login com Wayland e as permissões do macOS.
+INSTALAR_X11="$FONTE_URL/blob/$COMMIT/f5/INSTALAR.md#x11-e-wayland"
+INSTALAR_MAC="$FONTE_URL/blob/$COMMIT/f5/INSTALAR.md#permiss%C3%B5es-do-macos"
+grep -q '^### X11 e Wayland$' f5/INSTALAR.md || falha "f5/INSTALAR.md não tem o título \"### X11 e Wayland\" (o link de ajuda aponta para ele)"
+grep -q '^### Permissões do macOS$' f5/INSTALAR.md || falha "f5/INSTALAR.md não tem o título \"### Permissões do macOS\" (o link de ajuda aponta para ele)"
+trocar "ajuda do Linux: X11 e Wayland (avisos da tela inicial)" flutter/lib/desktop/pages/desktop_home_page.dart \
+    "'https://rustdesk.com/docs/en/client/linux/#x11-required'" \
+    "'$INSTALAR_X11'" 2
+trocar "ajuda do Linux: tela de login com Wayland (avisos da tela inicial)" flutter/lib/desktop/pages/desktop_home_page.dart \
+    "'https://rustdesk.com/docs/en/client/linux/#login-screen'" \
+    "'$INSTALAR_X11'" 2
+trocar "ajuda do Linux: X11 e Wayland (erro da sessão)" src/client.rs \
+    'pub const SCRAP_X11_REF_URL: &str = "https://rustdesk.com/docs/en/manual/linux/#x11-required";' \
+    "pub const SCRAP_X11_REF_URL: &str = \"$INSTALAR_X11\";"
+trocar "ajuda do Linux: tela de login com Wayland (erro da sessão)" src/client.rs \
+    '            link: "https://rustdesk.com/docs/en/manual/linux/#login-screen",' \
+    "            link: \"$INSTALAR_X11\","
+trocar "ajuda do macOS: permissões (texto)" src/lang/en.rs \
+    '("doc_mac_permission", "https://rustdesk.com/docs/en/client/mac/#enable-permissions"),' \
+    "(\"doc_mac_permission\", \"$INSTALAR_MAC\"),"
+trocar "ajuda do Linux: Wayland (texto)" src/lang/en.rs \
+    '("doc_fix_wayland", "https://rustdesk.com/docs/en/client/linux/#x11-required"),' \
+    "(\"doc_fix_wayland\", \"$INSTALAR_X11\"),"
+
 secao "Comum: links rustdesk:// também abrem o F5AcessoRemoto"
 # O painel da F5 (Conectar, Terminal (admin), a lista) abre os links com rustdesk://, e o
 # navegador não sabe qual programa está instalado. Então o cliente aceita os dois esquemas: o
@@ -771,7 +798,8 @@ trocar "Dart: QR com link (celular) nos dois esquemas" flutter/lib/mobile/pages/
 # este programa só conecta pelo servidor da F5. Todo link (argumento, uni_links, D-Bus, IPC) e
 # todo "--connect <ID>" da linha de comando passam pelo handleUriLink: a trava fica lá. O
 # "terminal admin" só é ligado depois da trava, para um link recusado não deixar a marca ligada
-# para o próximo terminal. Quem digita "<ID>@<servidor>" na tela de conexão não passa por aqui.
+# para o próximo terminal. Quem digita "<ID>@<servidor>" na tela de conexão é recusado mais abaixo
+# (connect() e Client::_start).
 trocar "Dart: link com outro servidor no ID (1/3: marca do terminal admin)" "$COMMON_DART" \
     '  bool? forceRelay;
   var loginMethod = '"''"';
@@ -804,6 +832,35 @@ trocar "Dart: link com outro servidor no ID (3/3: a trava)" "$COMMON_DART" \
   if (type != null && id != null) {
     switch (type) {
       case UriLinkType.remoteDesktop:"
+
+# <ID>@<servidor> digitado à mão (ou vindo do catálogo, das sessões recentes ou da linha de
+# comando): o F5AcessoRemoto é preso ao servidor da F5. O RustDesk usa o que vem depois do "@"
+# como o servidor da conexão (other_server, em src/client.rs) e manda para ele, no pedido de login,
+# o ID desta máquina e o nome do usuário. Recusado em dois lugares: no Rust, em Client::_start, por
+# onde passa toda conexão de saída (o erro aparece na janela da sessão), e no Dart, no connect() da
+# tela de conexão, que avisa antes de abrir a janela.
+F5_MSG_SERVIDOR='O F5AcessoRemoto só conecta pelo servidor da F5. Tire do ID o @ e o que vem depois dele.'
+trocar "ID com outro servidor: recusado em toda conexão de saída (Rust)" src/client.rs \
+    '        let other_server = interface.get_lch().read().unwrap().other_server.clone();
+        let (peer, other_server, key, token) = if let Some((a, b, c)) = other_server.as_ref() {' \
+    "        let other_server = interface.get_lch().read().unwrap().other_server.clone();
+        // F5AcessoRemoto (f5/marca.sh): preso ao servidor da F5; um ID com outro servidor
+        // (\"<ID>@<servidor>\") é recusado aqui, por onde passa toda conexão de saída.
+        if other_server.is_some() {
+            bail!(\"$F5_MSG_SERVIDOR\");
+        }
+        let (peer, other_server, key, token) = if let Some((a, b, c)) = other_server.as_ref() {"
+trocar "ID com outro servidor: recusado na tela de conexão, com aviso (Dart)" "$COMMON_DART" \
+    "  id = id.replaceAll(' ', '');
+  final oldId = id;" \
+    "  id = id.replaceAll(' ', '');
+  // F5AcessoRemoto (f5/marca.sh): preso ao servidor da F5; um ID com outro servidor
+  // (\"<ID>@<servidor>\") é recusado antes de abrir a janela da sessão.
+  if (id.contains('@') || id.toLowerCase().contains('%40')) {
+    showToast('$F5_MSG_SERVIDOR', timeout: const Duration(seconds: 8));
+    return;
+  }
+  final oldId = id;"
 
 secao "Comum: o programa para de verdade quando o serviço para (janela, bandeja e status)"
 # Com o programa instalado e o serviço parado (o agente da F5 para o serviço fora do atendimento),
@@ -1266,6 +1323,45 @@ trocar "evento de sessão: atualizado a cada entrada e saída de conexão autori
             #[cfg(windows)]
             super::f5_sessao::atualizar();
         }'
+
+secao "Windows: tela de licença do MSI (AGPL-3.0)"
+# MSI: a tela de licença (WixUILicenseRtf, res/msi/Package/License.rtf) mostrava a política de
+# privacidade da empresa do RustDesk (com o nome trocado pelo preprocess.py). A F5 não tem
+# política de privacidade própria (decisão de 24/12/2026): a tela mostra só a licença do programa,
+# a AGPL-3.0 (o LICENCE do repositório, inteiro), com uma linha de crédito e o link do código-fonte
+# deste commit. O preprocess.py deixa de trocar nomes nela: trocaria o crédito ao RustDesk.
+F5_RTF="$(mktemp)"
+F5_L1="$NOME" \
+F5_L2="Versão da $EMPRESA, baseada no RustDesk (© Purslane Tech Pte. Ltd.), distribuída sob a GNU Affero General Public License, versão 3 (AGPL-3.0). O texto completo da licença está abaixo." \
+F5_L3="Código-fonte deste build: $FONTE_COMMIT_URL" \
+perl -CS -Mutf8 -e '
+    use Encode qw(decode_utf8);
+    sub esc {
+        my $s = shift;
+        $s =~ s/([\\{}])/\\$1/g;
+        $s =~ s/([^\x00-\x7f])/my $c = ord($1); $c -= 65536 if $c > 32767; "\\u$c?"/ge;
+        return $s;
+    }
+    my @cab = map { esc(decode_utf8($ENV{$_})) } qw(F5_L1 F5_L2 F5_L3);
+    open(my $f, "<:encoding(UTF-8)", "LICENCE") or die "LICENCE: $!\n";
+    my @lic = map { s/\r?\n\z//r } <$f>;
+    print "{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\fswiss Arial;}{\\f1\\fmodern Courier New;}}\n";
+    print "\\viewkind4\\uc1\\pard\\f0\\fs20\\b $cab[0]\\b0\\par\n$cab[1]\\par\n$cab[2]\\par\n\\par\n\\f1\\fs16\n";
+    print esc($_), "\\par\n" for @lic;
+    print "}\n";
+' > "$F5_RTF" || falha "não consegui gerar a licença do MSI"
+grep -q 'GNU AFFERO GENERAL PUBLIC LICENSE' "$F5_RTF" || falha "a licença do MSI gerada não tem o texto da AGPL-3.0"
+instalar_arquivo "MSI: a tela de licença é a AGPL-3.0 (sem a política de privacidade do RustDesk)" "$F5_RTF" \
+    res/msi/Package/License.rtf substitui
+rm -f "$F5_RTF"
+trocar "MSI: o preprocess.py não troca nomes na licença da F5" res/msi/preprocess.py \
+    '    update_license_file(app_name)
+
+    if not gen_pre_vars(args, dist_dir):' \
+    '    # F5AcessoRemoto (f5/marca.sh): o License.rtf já é o da F5 (a AGPL-3.0); trocar "RustDesk"
+    # pelo nome do programa nele estragaria o crédito ao RustDesk.
+
+    if not gen_pre_vars(args, dist_dir):'
 
 secao "Windows: ícones"
 instalar_arquivo "ícone do programa (res/icon.ico: exe do Rust, MSI e instalador)" "$MARCA/icone.ico" res/icon.ico substitui

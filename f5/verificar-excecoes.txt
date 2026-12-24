@@ -9,13 +9,8 @@
 flutter/lib/common.dart | launchUrl(Uri.parse('https://rustdesk.com')); | crédito: o "Powered by RustDesk" (loadPowered) leva ao site do RustDesk
 flutter/lib/desktop/pages/desktop_setting_page.dart | 'Versão da F5 Soluções em TI, baseada no RustDesk (AGPL-3.0): ' | crédito: a linha da F5 no Sobre, com o link do código-fonte
 
-# --- Documentação técnica do RustDesk (o F5 usa o mesmo motor; a F5 não tem página equivalente) ---
-flutter/lib/desktop/pages/desktop_home_page.dart | link: 'https://rustdesk.com/docs/en/client/linux/#x11-required' | documentação: ajuda do aviso "precisa de X11" no Linux
-flutter/lib/desktop/pages/desktop_home_page.dart | link: 'https://rustdesk.com/docs/en/client/linux/#login-screen' | documentação: ajuda do aviso da tela de login no Linux
-src/client.rs | pub const SCRAP_X11_REF_URL: &str = "https://rustdesk.com/docs/en/manual/linux/#x11-required"; | documentação: ajuda do erro "precisa de X11" no Linux
-src/client.rs | link: "https://rustdesk.com/docs/en/manual/linux/#login-screen", | documentação: ajuda do erro "tela de login com Wayland" no Linux
-flutter/lib/desktop/pages/desktop_home_page.dart | ? 'https://rustdesk.com/docs/en/client/linux/#x11-required' | documentação: ajuda do aviso de captura DRM no Linux (só aparece com a feature drm, que o build da F5 não liga)
-flutter/lib/desktop/pages/desktop_home_page.dart | : 'https://rustdesk.com/docs/en/client/linux/#login-screen')); | documentação: ajuda do aviso de captura DRM no Linux (só aparece com a feature drm, que o build da F5 não liga)
+# --- Documentação: os links de ajuda que o f5/INSTALAR.md responde (X11 e Wayland, permissões do macOS) levam a
+# ele (marca.sh, regra 2). Os outros, se aparecerem, entram aqui com o motivo. ---
 
 # --- Não aparece no F5 ---
 flutter/lib/desktop/pages/connection_page.dart | const url = "https://rustdesk.com/pricing"; | inalcançável: só o aviso de servidor público abre, e ele nunca aparece (using_public_server é falso; regra 2 confere)

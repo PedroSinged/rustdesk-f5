@@ -73,6 +73,9 @@ m2_traducao() { trocar_em src/lang/pt_BR.rs 's/^(\s*\("Website", "Website"\),)/$
 m2_texto_dart() { printf "\nfinal kF5Mutacao = 'Baixe o RustDesk';\n" >> flutter/lib/desktop/pages/desktop_home_page.dart && fechar; }
 m2_pacote() { trocar_em f5/marca.sh 's/(VALUE \\"ProductName\\", \\")\$NOME(\\")/$1RustDesk$2/'; }
 m2_excecao_sem_uso() { echo "src/common.rs | um texto que não existe em lugar nenhum | mutação" >> f5/verificar-excecoes.txt; }
+m2_doc_link() { trocar_em f5/marca.sh 's/^INSTALAR_X11="\$FONTE_URL\/blob\/\$COMMIT\/f5\/INSTALAR\.md#x11-e-wayland"/INSTALAR_X11="https:\/\/rustdesk.com\/docs\/en\/client\/linux\/#x11-required"/m'; }
+m2_licenca_privacidade() { trocar_em f5/marca.sh 's/instalar_arquivo "MSI: a tela de licença é a AGPL-3\.0 \(sem a política de privacidade do RustDesk\)" "\$F5_RTF" \\\n    res\/msi\/Package\/License\.rtf substitui\n//'; }
+m2_licenca_nomes() { trocar_em f5/marca.sh 's/trocar "MSI: o preprocess\.py não troca nomes na licença da F5" res\/msi\/preprocess\.py \\\n/: "MSI: o preprocess.py não troca nomes na licença da F5" res\/msi\/preprocess.py \\\n/'; }
 m3_servidor() { trocar_em f5/marca.sh 's/^SERVIDOR="remoto\.f5solucoesemti\.com"/SERVIDOR="remoto.example.invalid"/m'; }
 m3_chave() { trocar_em f5/marca.sh 's/^CHAVE_PUBLICA="[^"]*"/CHAVE_PUBLICA="QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY="/m'; }
 m3_api() { trocar_em f5/marca.sh 's/^API="https:\/\/remoto\.f5solucoesemti\.com"/API="https:\/\/api.example.invalid"/m'; }
@@ -91,6 +94,8 @@ m4_apaga_link() { trocar_em f5/marca.sh 's/if f5_link_rustdesk_e_nosso\(\) != So
 m4_msi() { trocar_em f5/marca.sh 's/ Permanent="yes" Condition="NOT F5_LINK_RUSTDESK OR F5_LINK_RUSTDESK ~&gt;&lt; &quot;\\\$\(var\.Product\)\.exe&quot;"//'; }
 m4_link_servidor() { trocar_em f5/marca.sh 's/  if \(id != null && \(id\.contains/  if (false && (id.contains/'; }
 m4_link_admin() { trocar_em f5/marca.sh 's/\n        f5TerminalAdmin = true;\n/\n        setEnvTerminalAdmin();\n        f5TerminalAdmin = true;\n/'; }
+m4_digitado_rust() { trocar_em f5/marca.sh 's/        if other_server\.is_some\(\) \{\n            bail!/        if other_server.is_none() {\n            bail!/'; }
+m4_digitado_dart() { trocar_em f5/marca.sh 's/  if \(id\.contains\(\x27\@\x27\) \|\| id\.toLowerCase\(\)\.contains\(\x27%40\x27\)\) \{\n    showToast/  if (false) {\n    showToast/'; }
 m4_config_por_link() {
     trocar_em flutter/lib/common.dart 's/(\} else if \(uri\.authority == "config"\) \{\s*)if \(isAndroid \|\| isIOS\) \{/$1if (true) {/' \
         && trocar_em flutter/lib/common.dart 's/if \(!allowDeepLinkServerSettings\) \{/if (false) {/' && fechar
@@ -138,6 +143,9 @@ MUTACOES=(
     "m2_texto_dart|2||um texto \"RustDesk\" novo na interface"
     "m2_pacote|2||o ProductName do .exe continua RustDesk"
     "m2_excecao_sem_uso|2||uma exceção que não acha nada"
+    "m2_doc_link|2||a ajuda do Linux volta para a documentação do RustDesk"
+    "m2_licenca_privacidade|2||o MSI volta a mostrar a política de privacidade do RustDesk"
+    "m2_licenca_nomes|2||o preprocess.py volta a trocar nomes na licença da F5"
     "m3_servidor|3||o marca.sh põe outro servidor"
     "m3_chave|3||o marca.sh põe outra chave pública"
     "m3_api|3||o marca.sh põe outra API"
@@ -156,6 +164,8 @@ MUTACOES=(
     "m4_msi|4||o MSI registra o rustdesk:// sem condição"
     "m4_link_servidor|4||um link com <ID>@<outro servidor> volta a abrir"
     "m4_link_admin|4|dart|um link recusado deixa o terminal admin ligado"
+    "m4_digitado_rust|4||uma conexão com <ID>@<servidor> volta a usar outro servidor"
+    "m4_digitado_dart|4||a tela de conexão abre um <ID>@<servidor> sem avisar"
     "m4_config_por_link|4|dart|um link config/ troca o servidor no desktop"
     "m5_bash|5||um .sh com erro de sintaxe no f5/"
     "m5_shellcheck|5|shellcheck|um .sh com variável sem aspas no f5/"

@@ -2,6 +2,7 @@
 f5/testes/trocar-para-f5-teste.ps1: testa as partes do f5/trocar-para-f5.ps1 que protegem a troca no
 Windows (o script inteiro precisa de um RustDesk instalado e não roda aqui):
   - Get-ShaEsperado lê o SHA256SUMS do build;
+  - Get-DecisaoSobDemanda recusa a máquina em acesso sob demanda e pergunta quando não há sinal confiável;
   - New-PastaSoAdmin cria a pasta do backup já com a ACL só de Administradores e SYSTEM, com nome
     imprevisível, e recusa uma pasta mãe que é junção ou que é de outro dono.
 As funções saem do próprio script (pela árvore de sintaxe do PowerShell), sem rodar o resto.
@@ -29,7 +30,10 @@ if ($Mutacoes) {
         @('segue_juncao', 'FALHA: recusa a pasta mãe que é junção', ' -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)', ''),
         @('qualquer_dono', 'FALHA: recusa a pasta mãe que é de outro dono', 'if ($DonosAceitos -notcontains $dono) {', 'if ($false) {'),
         @('nome_previsivel', 'FALHA: o nome tem uma parte aleatória', "(`$Prefixo + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))", '$Prefixo'),
-        @('nome_sem_caixa', 'FALHA: SHA256SUMS: o nome tem que ser igual (maiúsculas contam)', '$Matches[2] -ceq $Nome', '$Matches[2] -eq $Nome')
+        @('nome_sem_caixa', 'FALHA: SHA256SUMS: o nome tem que ser igual (maiúsculas contam)', '$Matches[2] -ceq $Nome', '$Matches[2] -eq $Nome'),
+        @('ignora_arquivo', 'FALHA: sob demanda: o arquivo do agente basta (é sob demanda)', "if (`$ArquivoExiste) { return 'sim' }", "if (`$false) { return 'sim' }"),
+        @('versao_texto', 'FALHA: sob demanda: 0.10.0 é mais nova que 0.2.12', '$versao -ge $AgenteVersaoMinima', "`$VersaoAgente -ge '0.2.12'"),
+        @('manual_confiavel', 'FALHA: sob demanda: serviço com início Manual não prova nada (pergunta)', " -and `$InicioServico -eq 'Auto'", '')
     )
     $pegou = 0; $escapou = 0; $erro = 0
     $nomesEscapou = @()
@@ -66,11 +70,16 @@ if ($Mutacoes) {
 $tokens = $null; $erros = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($Script, [ref]$tokens, [ref]$erros)
 if ($erros.Count -gt 0) { Write-Host "FALHA: o script tem erro de sintaxe: $($erros[0].Message)"; exit 1 }
-foreach ($nome in 'Get-ShaEsperado', 'New-AclSoAdmin', 'New-PastaSoAdmin') {
+foreach ($nome in 'Get-ShaEsperado', 'New-AclSoAdmin', 'New-PastaSoAdmin', 'Get-DecisaoSobDemanda') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $nome }, $true)
     if (-not $f) { Write-Host "FALHA: não achei a função $nome no script"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
 }
+
+# A versão mínima do agente sai do próprio script (a decisão do sob demanda usa).
+$atrib = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$AgenteVersaoMinima' }, $true)
+if (-not $atrib) { Write-Host 'FALHA: não achei o $AgenteVersaoMinima no script'; exit 1 }
+. ([scriptblock]::Create($atrib.Extent.Text))
 
 $script:falhas = 0
 $script:total = 0
@@ -106,8 +115,19 @@ try {
     Confere ((Get-ShaEsperado $somas 'F5AcessoRemoto-1.4.9-x86_64') -eq '') 'SHA256SUMS: nome parecido não serve'
     Confere ((Get-ShaEsperado $somas 'f5acessoremoto-1.4.9-x86_64.exe') -eq '') 'SHA256SUMS: o nome tem que ser igual (maiúsculas contam)'
 
+    Write-Host '== Acesso sob demanda: a decisão (recusa, segue ou pergunta)'
+    Confere ((Get-DecisaoSobDemanda $true $false '' '') -eq 'sim') 'sob demanda: o arquivo do agente basta (é sob demanda)'
+    Confere ((Get-DecisaoSobDemanda $true $true '0.2.12' 'Auto') -eq 'sim') 'sob demanda: com o arquivo, nem o agente novo nem o início Automático mudam a resposta'
+    Confere ((Get-DecisaoSobDemanda $false $true '0.2.12' 'Auto') -eq 'nao') 'sob demanda: agente 0.2.12 sem o arquivo e serviço Automático: não é (segue sem perguntar)'
+    Confere ((Get-DecisaoSobDemanda $false $true 'agente-f5 0.2.13' 'Auto') -eq 'nao') 'sob demanda: lê a versão no meio do texto do agente'
+    Confere ((Get-DecisaoSobDemanda $false $true '0.10.0' 'Auto') -eq 'nao') 'sob demanda: 0.10.0 é mais nova que 0.2.12'
+    Confere ((Get-DecisaoSobDemanda $false $true '0.2.11' 'Auto') -eq 'nao-sei') 'sob demanda: agente antigo (sem o sob demanda) não prova nada (pergunta)'
+    Confere ((Get-DecisaoSobDemanda $false $true '' 'Auto') -eq 'nao-sei') 'sob demanda: versão do agente não lida (pergunta)'
+    Confere ((Get-DecisaoSobDemanda $false $false '' 'Auto') -eq 'nao-sei') 'sob demanda: sem agente (pergunta)'
+    Confere ((Get-DecisaoSobDemanda $false $true '0.2.12' 'Manual') -eq 'nao-sei') 'sob demanda: serviço com início Manual não prova nada (pergunta)'
+
     if (-not $admin) {
-        Write-Host 'AVISO: sem administrador, só o SHA256SUMS foi testado (a pasta do backup precisa de administrador, como no uso real).'
+        Write-Host 'AVISO: sem administrador, só o SHA256SUMS e o sob demanda foram testados (a pasta do backup precisa de administrador, como no uso real).'
     } else {
         Write-Host '== Pasta do backup, com a pasta mãe nova'
         $mae = Join-Path $tmp 'mae-nova'

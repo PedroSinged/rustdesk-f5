@@ -360,8 +360,10 @@ case $? in
     1) ok "a barra de abas nunca mostra o título \"RustDesk\" (showTitle é sempre falso)" ;;
 esac
 
-# 2c. MSI: as telas (.wxl) e a licença (License.rtf) têm "RustDesk" no código e só viram F5 no
-# build, pelo res/msi/preprocess.py. Aqui rodamos as mesmas funções dele numa cópia.
+# 2c. MSI: as telas (.wxl) têm "RustDesk" no código e só viram F5 no build, pelo
+# res/msi/preprocess.py. Aqui rodamos a mesma função dele numa cópia. A licença (License.rtf) é a
+# da F5, gerada pelo marca.sh a partir do LICENCE: a AGPL-3.0, sem a política de privacidade do
+# RustDesk; o preprocess.py não mexe mais nela, e o "RustDesk" só aparece no crédito.
 if [ -n "$PY" ]; then
     cp -r res/msi "$TMP/msi"
     if (cd "$TMP/msi" && "$PY" - "$F5_NOME" <<'PYEOF'
@@ -369,14 +371,13 @@ import sys
 nome = sys.argv[1]
 sys.argv = ["preprocess.py"]
 import preprocess
-preprocess.update_license_file(nome)
 preprocess.replace_app_name_in_langs(nome)
 PYEOF
     ) > "$TMP/msi.log" 2>&1; then
-        busca grep -lE "RustDesk|rustdesk\.com" "$TMP"/msi/Package/Language/*.wxl "$TMP/msi/Package/License.rtf"
+        busca grep -lE "RustDesk|rustdesk\.com" "$TMP"/msi/Package/Language/*.wxl
         case $? in
             0) falha "MSI: depois do preprocess.py ainda sobra RustDesk ou rustdesk.com em: $(tr '\n' ' ' < "$TMP/busca.txt")" ;;
-            1) ok "MSI: telas e licença sem RustDesk e sem rustdesk.com depois do preprocess.py" ;;
+            1) ok "MSI: telas sem RustDesk e sem rustdesk.com depois do preprocess.py" ;;
         esac
     else
         falha "MSI: não consegui rodar as funções do preprocess.py: $(tail -3 "$TMP/msi.log")"
@@ -384,6 +385,35 @@ PYEOF
 else
     pular "MSI: o texto final das telas depende do preprocess.py (precisa de python3)"
 fi
+# 2d. Links de ajuda: onde o f5/INSTALAR.md deste commit responde o assunto, o link vai para ele.
+DOC_BASE="https://github.com/PedroSinged/rustdesk-f5/blob/$(git rev-parse --verify HEAD 2>/dev/null)/f5/INSTALAR.md"
+tem f5/INSTALAR.md "### X11 e Wayland" "INSTALAR.md: tem a seção \"X11 e Wayland\" (destino da ajuda do Linux)"
+tem f5/INSTALAR.md "### Permissões do macOS" "INSTALAR.md: tem a seção \"Permissões do macOS\" (destino da ajuda do macOS)"
+tem flutter/lib/desktop/pages/desktop_home_page.dart "'$DOC_BASE#x11-e-wayland'" "ajuda do Linux (avisos da tela inicial): leva ao INSTALAR.md deste commit"
+nao_tem flutter/lib/desktop/pages/desktop_home_page.dart "rustdesk.com/docs" "ajuda do Linux (avisos da tela inicial): nada da documentação do RustDesk"
+tem src/client.rs "pub const SCRAP_X11_REF_URL: &str = \"$DOC_BASE#x11-e-wayland\";" "ajuda do Linux (erro da sessão, X11): leva ao INSTALAR.md deste commit"
+tem src/client.rs "            link: \"$DOC_BASE#x11-e-wayland\"," "ajuda do Linux (erro da sessão, tela de login): leva ao INSTALAR.md deste commit"
+nao_tem src/client.rs "rustdesk.com/docs" "erros da sessão: nada da documentação do RustDesk"
+tem src/lang/en.rs "(\"doc_mac_permission\", \"$DOC_BASE#permiss%C3%B5es-do-macos\")," "ajuda do macOS (permissões): leva ao INSTALAR.md deste commit"
+tem src/lang/en.rs "(\"doc_fix_wayland\", \"$DOC_BASE#x11-e-wayland\")," "ajuda do Linux (Wayland, texto): leva ao INSTALAR.md deste commit"
+
+LIC_MSI=res/msi/Package/License.rtf
+tem "$LIC_MSI" "GNU AFFERO GENERAL PUBLIC LICENSE" "MSI: a tela de licença é a AGPL-3.0"
+tem "$LIC_MSI" "https://github.com/PedroSinged/rustdesk-f5/tree/$(git rev-parse --verify HEAD 2>/dev/null)" "MSI: a tela de licença leva ao código-fonte deste commit"
+busca grep -ciE "personal data|privacy|GDPR|rustdesk\.com" "$LIC_MSI"
+if [ "$(cat "$TMP/busca.txt")" = 0 ]; then
+    ok "MSI: nada da política de privacidade do RustDesk na tela de licença"
+else
+    falha "MSI: a tela de licença ainda tem a política de privacidade do RustDesk ($(cat "$TMP/busca.txt") linha(s))"
+fi
+n_rd="$(grep -o 'RustDesk' "$LIC_MSI" | wc -l | tr -d ' ')"
+n_cred="$(grep -o 'baseada no RustDesk' "$LIC_MSI" | wc -l | tr -d ' ')"
+if [ "$n_rd" = 1 ] && [ "$n_cred" = 1 ]; then
+    ok "MSI: na tela de licença, \"RustDesk\" só no crédito"
+else
+    falha "MSI: \"RustDesk\" aparece $n_rd vez(es) na tela de licença, $n_cred no crédito (esperava 1 e 1)"
+fi
+nao_tem res/msi/preprocess.py "    update_license_file(app_name)" "MSI: o preprocess.py não troca nomes na licença da F5"
 tem res/msi/preprocess.py "\"--app-name\", type=str, default=\"$F5_NOME\"" "MSI: o nome padrão do preprocess.py é $F5_NOME"
 
 # =============================================================================================
@@ -463,6 +493,10 @@ tem flutter/lib/models/model.dart "if (f5IsUriLink(url) &&" "Dart: link do D-Bus
 tem flutter/lib/mobile/pages/scan_page.dart "if (f5IsUriLink(result.text)) {" "Dart: link em QR (celular)"
 tem flutter/lib/common.dart "  if (id != null && (id.contains('@') || id.toLowerCase().contains('%40'))) {" \
     "Dart: link ou linha de comando com outro servidor no ID (<ID>@<servidor>) é recusado"
+tem_perl src/client.rs '(?s)let other_server = interface\.get_lch\(\)\.read\(\)\.unwrap\(\)\.other_server\.clone\(\);\s*// F5AcessoRemoto[^\n]*\n[^\n]*\n\s*if other_server\.is_some\(\) \{\s*bail!\("O F5AcessoRemoto só conecta pelo servidor da F5\.' \
+    "ID com outro servidor (\"<ID>@<servidor>\"): toda conexão de saída recusa, com mensagem"
+tem_perl flutter/lib/common.dart "(?s)  id = id\.replaceAll\(' ', ''\);\s*// F5AcessoRemoto[^\n]*\n[^\n]*\n\s*if \(id\.contains\('@'\) \|\| id\.toLowerCase\(\)\.contains\('%40'\)\) \{\s*showToast\('O F5AcessoRemoto só conecta pelo servidor da F5\." \
+    "ID com outro servidor digitado na tela de conexão: aviso antes de abrir a janela"
 # Comportamento: o trecho real do common.dart, com o Dart.
 if [ -n "$DART" ]; then
     mkdir -p "$TMP/links"
