@@ -324,7 +324,8 @@ trocar "API padrão" src/common.rs \
 #   - client.rs (qualidade personalizada) e dialog.dart (janela de qualidade): a qualidade acima
 #     de 100% e o FPS acima de 30 deixam de ser cortados quando a conexão passa pelo relay.
 #   - peers_view.dart (lista): consulta quem está online a cada 6 s, sem limite de consultas.
-#   - desktop_setting_page.dart (Rede): aparecem "Allow insecure TLS fallback" e "Disable UDP".
+#   - desktop_setting_page.dart (Rede): "Allow insecure TLS fallback" e "Disable UDP" apareceriam;
+#     a troca logo abaixo as mantém escondidas.
 #   - rendezvous_mediator.rs (registro no servidor): sem resposta, tenta de novo a cada 3 s, sem ir
 #     espaçando até 30 s.
 guardar SERV_PUBLICO <<'FIM'
@@ -349,6 +350,26 @@ trocar "rodapé: não começa como \"servidor público\"" flutter/lib/desktop/pa
     '  final _svcIsUsingPublicServer = true.obs;' \
     '  // F5AcessoRemoto (f5/marca.sh): nunca "servidor público" (using_public_server).
   final _svcIsUsingPublicServer = false.obs;'
+# Configurações → Rede: o bloco que só aparece fora do servidor público traz "Allow insecure TLS
+# fallback" (aceita certificado que não confere: enfraquece a conexão) e "Disable UDP" (o servidor
+# da F5 não suporta). Ele continua escondido, como era antes de o using_public_server() virar
+# falso. A linha divisória desse bloco fica dentro dele, então não sobra divisória solta.
+guardar REDE_AVANCADA <<'FIM'
+              if (!isWeb)
+                futureBuilder(
+                  future: bind.mainIsUsingPublicServer(),
+FIM
+guardar REDE_AVANCADA_F5 <<'FIM'
+              // F5AcessoRemoto (f5/marca.sh): "Allow insecure TLS fallback" e "Disable UDP" ficam
+              // escondidas (a primeira enfraquece a conexão; a segunda o servidor da F5 não
+              // suporta), como no servidor público do RustDesk.
+              if (false)
+                futureBuilder(
+                  future: bind.mainIsUsingPublicServer(),
+FIM
+trocar "Rede: sem \"Allow insecure TLS fallback\" nem \"Disable UDP\"" flutter/lib/desktop/pages/desktop_setting_page.dart \
+    "$REDE_AVANCADA" \
+    "$REDE_AVANCADA_F5"
 
 secao "Comum: atualização desligada no código"
 # check_software_update: o aviso de versão nova (consulta api.rustdesk.com).
