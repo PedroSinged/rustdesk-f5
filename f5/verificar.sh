@@ -13,7 +13,7 @@
 #      explicadas em f5/verificar-excecoes.txt;
 #   3. servidor, relay, API e chave pública são os da F5, e a atualização automática está desligada;
 #   4. os dois esquemas de link (f5acessoremoto:// e rustdesk://) são aceitos em todos os pontos,
-#      e o registro do rustdesk:// só toma o que é nosso;
+#      o registro do rustdesk:// só toma o que é nosso, e link nenhum leva a outro servidor;
 #   5. os .sh e .ps1 do f5/ passam na análise de sintaxe (e no shellcheck), e o Dart e o Rust
 #      trocados pelo marca.sh continuam válidos (só o parser, sem compilar);
 #   6. não há segredo nem dado interno no f5/ nem nos workflows;
@@ -425,7 +425,7 @@ tem_perl flutter/lib/desktop/pages/desktop_home_page.dart 'Widget buildHelpCards
 nao_tem flutter/lib/desktop/pages/desktop_home_page.dart "https://rustdesk.com/download" "sem link de download do rustdesk.com"
 
 # =============================================================================================
-regra 4 "links: os dois esquemas aceitos em todo lugar; o rustdesk:// só toma o que é nosso"
+regra 4 "links: os dois esquemas aceitos em todo lugar; o rustdesk:// só toma o que é nosso; nenhum leva a outro servidor"
 # Rust.
 tem src/common.rs 'format!("{}://", get_app_name().to_lowercase())' "get_uri_prefix() continua o esquema próprio ($F5_NOME_MIN://)"
 tem src/common.rs 'pub const F5_URI_PREFIX_RUSTDESK: &str = "rustdesk://";' "Rust: esquema rustdesk:// declarado"
@@ -447,6 +447,8 @@ fi
 tem flutter/lib/common.dart "if (f5IsUriLink(args[0])) {" "Dart: link na linha de comando (programa fechado)"
 tem flutter/lib/models/model.dart "if (f5IsUriLink(url) &&" "Dart: link do D-Bus (Linux) e do IPC (macOS)"
 tem flutter/lib/mobile/pages/scan_page.dart "if (f5IsUriLink(result.text)) {" "Dart: link em QR (celular)"
+tem flutter/lib/common.dart "  if (id != null && (id.contains('@') || id.toLowerCase().contains('%40'))) {" \
+    "Dart: link ou linha de comando com outro servidor no ID (<ID>@<servidor>) é recusado"
 # Comportamento: o trecho real do common.dart, com o Dart.
 if [ -n "$DART" ]; then
     mkdir -p "$TMP/links"

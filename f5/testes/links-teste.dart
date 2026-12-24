@@ -6,7 +6,9 @@
 // Prova que:
 // - os dois esquemas (f5acessoremoto:// e rustdesk://) dão o mesmo resultado em todos os casos;
 // - os tipos que o painel usa abrem a janela certa;
-// - config e password por link continuam recusados (nada de trocar servidor ou senha).
+// - config e password por link continuam recusados (nada de trocar servidor ou senha);
+// - um ID com outro servidor ("<ID>@<servidor>", "%40", "@public") é recusado no desktop, por link
+//   e pela linha de comando, sem deixar o terminal admin ligado.
 // IDs e senhas daqui são inventados.
 import 'dart:async' hide Timer;
 
@@ -79,6 +81,14 @@ Future<void> esperar() async {
   }
 }
 
+// Argumentos crus, como na linha de comando (sem link).
+Future<String> rodarArgs(List<String> args) async {
+  chamadas.clear();
+  final r = handleUriLink(cmdArgs: args);
+  await esperar();
+  return 'tratado=$r -> ${chamadas.isEmpty ? "(nada)" : chamadas.join(" | ")}';
+}
+
 Future<String> rodar(String modo, String link) async {
   chamadas.clear();
   final args = '${urlLinkToCmdArgs(Uri.parse(link))}';
@@ -117,7 +127,15 @@ Future<void> main() async {
     'port-forward/$id': ['portas id=$id'],
     'rdp/$id': ['rdp id=$id'],
     '$id?relay': ['remoto id=$id', 'relay=true'],
-    '$id/r@servidor.example': ['remoto id=$id/r@servidor.example'],
+    '$id/r': ['remoto id=$id/r'],
+    '$id?password=s%40nha': ['remoto id=$id', 'senha=s@nha'],
+    // Outro servidor no ID: recusado (nada abre, nada é ligado).
+    '$id@servidor.example?key=chaveteste': ['tratado=false', '(nada)'],
+    '$id/r@servidor.example': ['tratado=false', '(nada)'],
+    '$id@public': ['tratado=false', '(nada)'],
+    'connection/new/$id@servidor.example': ['tratado=false', '(nada)'],
+    'connect/$id%40servidor.example': ['tratado=false', '(nada)'],
+    'terminal-admin/$id@servidor.example': ['tratado=false', '(nada)'],
     '': ['janela principal na frente'],
     '/': ['janela principal na frente'],
     'config/host=servidor.example,key=x': ['(nada)'],
@@ -146,6 +164,28 @@ Future<void> main() async {
         }
       }
     }
+  }
+  // Linha de comando e esquema em maiúsculas (o Windows não diferencia).
+  isMobile = false;
+  isAndroid = false;
+  const argsCasos = <List<String>, List<String>>{
+    ['--connect', '$id@servidor.example']: ['tratado=false', '(nada)'],
+    ['--terminal-admin', '$id@servidor.example']: ['tratado=false', '(nada)'],
+    ['--connect', '$id', '--password', 'p@ss']: ['tratado=true', 'remoto id=$id', 'senha=p@ss'],
+    ['--terminal-admin', '$id']: ['tratado=true', 'setEnv IS_TERMINAL_ADMIN=Y', 'terminal id=$id'],
+    ['RUSTDESK://$id@servidor.example']: ['tratado=false', '(nada)'],
+  };
+  for (final a in argsCasos.keys) {
+    total++;
+    final r = await rodarArgs(a);
+    for (final esperado in argsCasos[a]!) {
+      confere(r.contains(esperado), 'argumentos $a: esperava "$esperado" em: $r');
+    }
+  }
+  for (final link in ['RUSTDESK://$id@servidor.example', 'RustDesk://connect/$id@servidor.example']) {
+    total++;
+    final r = await rodar('uriString', link);
+    confere(r.contains('tratado=false') && r.contains('(nada)'), 'link "$link": esperava recusa em: $r');
   }
   confere(f5IsUriLink('f5acessoremoto://$id'), 'f5IsUriLink recusou f5acessoremoto://');
   confere(f5IsUriLink('rustdesk://$id'), 'f5IsUriLink recusou rustdesk://');

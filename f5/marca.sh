@@ -709,6 +709,44 @@ trocar "Dart: QR com link (celular) nos dois esquemas" flutter/lib/mobile/pages/
     '        if (result.text.startsWith(bind.mainUriPrefixSync())) {' \
     '        // F5AcessoRemoto (f5/marca.sh): aceita também os links rustdesk://.
         if (f5IsUriLink(result.text)) {'
+# Link vindo de qualquer página: o ID não pode trazer outro servidor. No RustDesk, um ID
+# "<ID>@<servidor>?key=..." (ou "<ID>/r@<servidor>", "<ID>@public") faz o cliente conectar por
+# aquele servidor e mandar, no pedido de login, o ID desta máquina com o servidor dela e o nome do
+# usuário (create_login_msg, em src/client.rs). O painel da F5 só abre rustdesk://connect/<ID>, e
+# este programa só conecta pelo servidor da F5. Todo link (argumento, uni_links, D-Bus, IPC) e
+# todo "--connect <ID>" da linha de comando passam pelo handleUriLink: a trava fica lá. O
+# "terminal admin" só é ligado depois da trava, para um link recusado não deixar a marca ligada
+# para o próximo terminal. Quem digita "<ID>@<servidor>" na tela de conexão não passa por aqui.
+trocar "Dart: link com outro servidor no ID (1/3: marca do terminal admin)" "$COMMON_DART" \
+    '  bool? forceRelay;
+  for (int i = 0; i < args.length; i++) {' \
+    '  bool? forceRelay;
+  // F5AcessoRemoto (f5/marca.sh): o terminal admin só vale depois de conferir o ID (abaixo).
+  bool f5TerminalAdmin = false;
+  for (int i = 0; i < args.length; i++) {'
+trocar "Dart: link com outro servidor no ID (2/3: terminal admin depois da conferência)" "$COMMON_DART" \
+    "      case '--terminal-admin':
+        setEnvTerminalAdmin();
+        type = UriLinkType.terminal;" \
+    "      case '--terminal-admin':
+        f5TerminalAdmin = true;
+        type = UriLinkType.terminal;"
+trocar "Dart: link com outro servidor no ID (3/3: a trava)" "$COMMON_DART" \
+    '  if (type != null && id != null) {
+    switch (type) {
+      case UriLinkType.remoteDesktop:' \
+    "  // F5AcessoRemoto (f5/marca.sh): nada de \"<ID>@<servidor>\" vindo de link ou da linha de
+  // comando: este programa só conecta pelo servidor da F5 (ver o f5/marca.sh).
+  if (id != null && (id.contains('@') || id.toLowerCase().contains('%40'))) {
+    debugPrint('Ignore uri link: the id carries another server.');
+    return false;
+  }
+  if (f5TerminalAdmin) {
+    setEnvTerminalAdmin();
+  }
+  if (type != null && id != null) {
+    switch (type) {
+      case UriLinkType.remoteDesktop:"
 
 secao "Comum: logo e ícone da interface (flutter/assets)"
 # A interface (common.dart, _Logo) procura assets/logo_light.png no tema claro e

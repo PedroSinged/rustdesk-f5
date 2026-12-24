@@ -83,6 +83,8 @@ m4_rust_ponto() { trocar_em f5/marca.sh 's/crate::common::f5_is_uni_link\(&args\
 m4_toma_link() { trocar_em f5/marca.sh 's/if f5_link_rustdesk_e_nosso\(\) == Some\(false\) \{/if false {/'; }
 m4_apaga_link() { trocar_em f5/marca.sh 's/if f5_link_rustdesk_e_nosso\(\) != Some\(true\) \{/if f5_link_rustdesk_e_nosso() == Some(false) {/'; }
 m4_msi() { trocar_em f5/marca.sh 's/ Permanent="yes" Condition="NOT F5_LINK_RUSTDESK OR F5_LINK_RUSTDESK ~&gt;&lt; &quot;\\\$\(var\.Product\)\.exe&quot;"//'; }
+m4_link_servidor() { trocar_em f5/marca.sh 's/  if \(id != null && \(id\.contains/  if (false && (id.contains/'; }
+m4_link_admin() { trocar_em f5/marca.sh 's/\n        f5TerminalAdmin = true;\n/\n        setEnvTerminalAdmin();\n        f5TerminalAdmin = true;\n/'; }
 m4_config_por_link() {
     trocar_em flutter/lib/common.dart 's/(\} else if \(uri\.authority == "config"\) \{\s*)if \(isAndroid \|\| isIOS\) \{/$1if (true) {/' \
         && trocar_em flutter/lib/common.dart 's/if \(!allowDeepLinkServerSettings\) \{/if (false) {/' && fechar
@@ -122,6 +124,8 @@ MUTACOES=(
     "m4_toma_link|4||o instalador registra o rustdesk:// mesmo sendo de outro programa"
     "m4_apaga_link|4||a desinstalação apaga o rustdesk:// sem ser nosso"
     "m4_msi|4||o MSI registra o rustdesk:// sem condição"
+    "m4_link_servidor|4||um link com <ID>@<outro servidor> volta a abrir"
+    "m4_link_admin|4|dart|um link recusado deixa o terminal admin ligado"
     "m4_config_por_link|4|dart|um link config/ troca o servidor no desktop"
     "m5_bash|5||um .sh com erro de sintaxe no f5/"
     "m5_shellcheck|5|shellcheck|um .sh com variável sem aspas no f5/"
