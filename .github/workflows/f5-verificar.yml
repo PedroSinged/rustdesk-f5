@@ -65,9 +65,10 @@ jobs:
   # fora continua falso: nada é instalado no runner).
   testes-macos:
     name: Teste do instalador no macOS (bash 3.2)
-    # Intel: o arm64 (macos-15) ficou sem runner duas vezes em 24/12/2026 ("The job was not acquired by
-    # Runner"). O teste não depende do chip; o bash 3.2 e as ferramentas BSD são as mesmas.
-    runs-on: macos-15-intel
+    # O teste não depende do chip: o bash 3.2 e as ferramentas BSD são as mesmas. Em 24/12/2026 os dois
+    # grupos do GitHub ficaram sem máquina ("The job was not acquired by Runner"): o arm64 de madrugada e o
+    # Intel (macos-15-intel) à tarde, duas vezes. Fica o arm64, que é o grupo maior.
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - name: Checkout
