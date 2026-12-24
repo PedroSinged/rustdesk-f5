@@ -19,6 +19,8 @@ FILTROS=("$@")
 TMP="$(mktemp -d)"
 COPIA="$TMP/copia"
 limpar() {
+    git -C "$RAIZ/libs/hbb_common" worktree remove --force "$COPIA/libs/hbb_common" >/dev/null 2>&1 || true
+    git -C "$RAIZ/libs/hbb_common" worktree prune >/dev/null 2>&1 || true
     git -C "$RAIZ" worktree remove --force "$COPIA" >/dev/null 2>&1 || true
     git -C "$RAIZ" worktree prune >/dev/null 2>&1 || true
     rm -rf "$TMP"
@@ -27,8 +29,12 @@ trap limpar EXIT
 
 echo "Mutações sobre $(git -C "$RAIZ" rev-parse --short HEAD), numa cópia em $COPIA"
 git -C "$RAIZ" worktree add -q --detach "$COPIA" "$BASE" || exit 2
-git -C "$COPIA" -c protocol.file.allow=always submodule update -q --init \
-    --reference "$RAIZ/libs/hbb_common" libs/hbb_common || exit 2
+# O submódulo da cópia é um worktree do próprio repositório do submódulo, no commit que o
+# repositório principal registra. Assim não precisa de rede nem de histórico completo (o checkout
+# do GitHub Actions é raso, e o "submodule update --reference" recusa repositório raso).
+SUB_COMMIT="$(git -C "$RAIZ" rev-parse "$BASE:libs/hbb_common")" || exit 2
+rmdir "$COPIA/libs/hbb_common" 2>/dev/null || true
+git -C "$RAIZ/libs/hbb_common" worktree add -q --detach "$COPIA/libs/hbb_common" "$SUB_COMMIT" || exit 2
 
 # Ferramentas (as mesmas que o verificar.sh procura).
 tem_ferramenta() {
