@@ -748,6 +748,42 @@ for par in windows:1 linux:2 macos:1; do
 done
 
 # =============================================================================================
+regra 8 "com o serviço parado, o programa instalado não aceita acesso e diz a verdade (janela, bandeja, status)"
+CM=src/core_main.rs
+tem_perl "$CM" '        let no_server = no_server \|\| crate::platform::is_installed\(\);\r?\n        std::thread::spawn\(move \|\| crate::start_server\(false, no_server\)\);' \
+    "janela: com o programa instalado, nunca vira servidor (espera o serviço)"
+n_janela="$(grep -c 'start_server(false, ' "$CM")"
+if [ "$n_janela" = 1 ]; then
+    ok "janela: só um ponto da janela decide virar servidor"
+else
+    falha "janela: $n_janela ponto(s) com start_server(false, ...) em $CM, esperava 1"
+fi
+tem src/ui_interface.rs "            status_num: -2," "status: sem o pipe do serviço, o status é -2"
+nao_tem src/ui_interface.rs "            status_num: -1," "status: o -1 ficou só para o servidor de ID fora"
+CD=flutter/lib/desktop/pages/connection_page.dart
+tem "$CD" "    _f5ServicoParado.value = statusNum == -2 && bind.mainIsInstalled();" "status: a janela reconhece o serviço parado (programa instalado)"
+tem_perl "$CD" "      _f5ServicoParado\.value\r?\n          \? 'O acesso remoto está desligado\. A F5 liga quando for atender\.'" \
+    "status: a janela diz \"O acesso remoto está desligado. A F5 liga quando for atender.\""
+TR=src/tray.rs
+tem "$TR" "const F5_SEM_SERVICO_SEG: u64 = 15;" "bandeja: só sai depois de 15 s sem o serviço"
+tem_perl "$TR" '(?s)fn f5_vigia_servico\(\) \{.*?if crate::platform::is_self_service_running\(\) \|\| pipe_recente \{\s*parado_desde = None;' \
+    "bandeja: sai só com o serviço parado no Windows E sem o pipe (falha rápida do pipe ou acesso em andamento não a derrubam)"
+tem "$TR" "    std::thread::spawn(f5_vigia_servico);" "bandeja: o vigia do serviço roda"
+tem_perl "$TR" 'if F5_SAIR\.load\(std::sync::atomic::Ordering::SeqCst\) \{\s*drop\(_tray_icon\.lock\(\)\.unwrap\(\)\.take\(\)\);\s*\*control_flow = ControlFlow::Exit;' \
+    "bandeja: tira o ícone e sai quando o vigia manda"
+n_pipe="$(grep -c 'f5_pipe_respondeu(); // F5AcessoRemoto' "$TR")"
+if [ "$n_pipe" = 2 ]; then
+    ok "bandeja: cada resposta do pipe conta como serviço no ar"
+else
+    falha "bandeja: o pipe marca o serviço no ar em $n_pipe ponto(s), esperava 2"
+fi
+tem_perl "$CM" '(?s)\} else if args\[0\] == "--tray" \{.*?while !crate::platform::is_self_service_running\(\) \{.*?return None;.*?if !crate::check_process\("--tray", true\)' \
+    "bandeja: aberta com o serviço parado, espera e sai sem ícone"
+tem_perl "$CM" '(?s)crate::privacy_mode::restore_reg_connectivity\(true, false\);\s*// F5AcessoRemoto[^\n]*\n\s*#\[cfg\(windows\)\]\s*std::thread::spawn\(\|\| \{.*?run_exe_in_cur_session\(&exe, vec!\["--tray"\], true\)' \
+    "bandeja: o --server do Windows abre a bandeja da sessão (ela volta com o serviço)"
+tem "$TR" '    if !crate::platform::windows::try_lock_tray_single_instance() {' "bandeja: uma por sessão (trava do RustDesk)"
+
+# =============================================================================================
 echo ""
 echo "== Resultado"
 if [ "$FALHAS" -gt 0 ]; then

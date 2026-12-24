@@ -805,6 +805,189 @@ trocar "Dart: link com outro servidor no ID (3/3: a trava)" "$COMMON_DART" \
     switch (type) {
       case UriLinkType.remoteDesktop:"
 
+secao "Comum: o programa para de verdade quando o serviço para (janela, bandeja e status)"
+# Com o programa instalado e o serviço parado (o agente da F5 para o serviço fora do atendimento),
+# nada do programa pode voltar a aceitar acesso, e o que aparece tem que dizer a verdade. Não é
+# esconder o programa: o acesso remoto só existe com o serviço no ar, e aí tudo aparece.
+# C. A janela não vira servidor. O RustDesk faz a janela procurar o serviço pelo pipe e, sem achar,
+#    virar ela mesma o servidor (start_server(false, no_server), em src/server.rs), o que deixava
+#    a máquina acessível como o usuário logado. Com o programa instalado, ela espera o serviço,
+#    como no --no-server. A cópia portátil, numa máquina sem instalação, continua como no RustDesk.
+CORE_MAIN=src/core_main.rs
+trocar "janela: com o programa instalado, nunca vira servidor (espera o serviço)" "$CORE_MAIN" \
+    '        std::thread::spawn(move || crate::start_server(false, no_server));' \
+    '        // F5AcessoRemoto (f5/marca.sh): com o programa instalado nesta máquina, a janela nunca
+        // vira servidor: com o serviço parado, ela espera o serviço (como no --no-server). Só a
+        // cópia portátil, numa máquina sem instalação, continua virando servidor (como no RustDesk).
+        let no_server = no_server || crate::platform::is_installed();
+        std::thread::spawn(move || crate::start_server(false, no_server));'
+# Status da janela: sem o pipe do serviço, o RustDesk mostra "não pronto" (status_num -1), o mesmo
+# de quando o servidor de ID não responde. Aqui o "sem serviço" vira -2, e a janela diz a verdade.
+trocar "status: sem o serviço é -2 (não o -1 de \"servidor de ID fora\")" src/ui_interface.rs \
+    '        *UI_STATUS.lock().unwrap() = UiStatus {
+            status_num: -1,' \
+    '        // F5AcessoRemoto (f5/marca.sh): -2 = o pipe do serviço não responde (serviço parado);
+        // o -1 fica para o servidor de ID fora. A janela mostra a mensagem da F5 (connection_page.dart).
+        *UI_STATUS.lock().unwrap() = UiStatus {
+            status_num: -2,'
+CONN_DART=flutter/lib/desktop/pages/connection_page.dart
+trocar "status: estado \"serviço parado\" na janela" "$CONN_DART" \
+    "  final _svcStopped = Get.find<RxBool>(tag: 'stop-service');" \
+    "  final _svcStopped = Get.find<RxBool>(tag: 'stop-service');
+  // F5AcessoRemoto (f5/marca.sh): programa instalado e o serviço parado (status -2, sem o pipe).
+  final _f5ServicoParado = false.obs;"
+trocar "status: lê o \"serviço parado\" (status -2, programa instalado)" "$CONN_DART" \
+    "    final statusNum = status['status_num'] as int;
+    if (statusNum == 0) {" \
+    "    final statusNum = status['status_num'] as int;
+    _f5ServicoParado.value = statusNum == -2 && bind.mainIsInstalled();
+    if (statusNum == 0) {"
+trocar "status: a mensagem da F5 com o serviço parado" "$CONN_DART" \
+    '      _svcStopped.value
+          ? translate("Service is not running")' \
+    "      _f5ServicoParado.value
+          ? 'O acesso remoto está desligado. A F5 liga quando for atender.'
+          : _svcStopped.value
+          ? translate(\"Service is not running\")"
+trocar "status: o ponto fica laranja com o serviço parado" "$CONN_DART" \
+    '                color: _svcStopped.value ||' \
+    '                color: _f5ServicoParado.value || _svcStopped.value ||'
+# A. A bandeja do Windows sai quando o serviço some. Ela já consulta o pipe do --server a cada
+#    segundo para contar as sessões; agora um vigia também pergunta ao gerenciador de serviços do
+#    Windows. Só sai depois de 15 s seguidos sem o serviço E sem o pipe: uma falha rápida do pipe,
+#    uma troca de sessão ou um acesso em andamento (que só existe com o serviço no ar) não a derrubam.
+#    Aberta com o serviço parado (no login, pelo atalho da pasta Inicializar), ela espera até 15 s e
+#    sai sem mostrar o ícone (abaixo, no --tray).
+TRAY_RS=src/tray.rs
+guardar BANDEJA_VIGIA <<'RUST'
+#[cfg(windows)]
+use std::time::Duration;
+
+// F5AcessoRemoto (f5/marca.sh): a bandeja do Windows sai quando o serviço some e volta com ele (o
+// --server a abre de novo). Só sai depois de F5_SEM_SERVICO_SEG segundos seguidos sem o serviço no
+// gerenciador de serviços do Windows E sem resposta do pipe do --server.
+#[cfg(windows)]
+const F5_SEM_SERVICO_SEG: u64 = 15;
+#[cfg(windows)]
+static F5_PIPE_OK: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+#[cfg(windows)]
+static F5_SAIR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+fn f5_pipe_respondeu() {
+    *F5_PIPE_OK.lock().unwrap() = Some(std::time::Instant::now());
+}
+
+#[cfg(windows)]
+fn f5_vigia_servico() {
+    let limite = Duration::from_secs(F5_SEM_SERVICO_SEG);
+    let mut parado_desde: Option<std::time::Instant> = None;
+    loop {
+        let pipe_recente = F5_PIPE_OK
+            .lock()
+            .unwrap()
+            .map_or(false, |t| t.elapsed() < limite);
+        if crate::platform::is_self_service_running() || pipe_recente {
+            parado_desde = None;
+        } else if parado_desde
+            .get_or_insert_with(std::time::Instant::now)
+            .elapsed()
+            >= limite
+        {
+            log::info!("F5AcessoRemoto: serviço parado há {F5_SEM_SERVICO_SEG} s; a bandeja sai");
+            F5_SAIR.store(true, std::sync::atomic::Ordering::SeqCst);
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+RUST
+trocar "bandeja: vigia do serviço (sai 15 s depois de o serviço sumir)" "$TRAY_RS" \
+    '#[cfg(windows)]
+use std::time::Duration;' \
+    "$BANDEJA_VIGIA"
+trocar "bandeja: o vigia roda junto com a contagem de sessões" "$TRAY_RS" \
+    '    #[cfg(windows)]
+    std::thread::spawn(move || {
+        start_query_session_count(ipc_sender.clone());
+    });' \
+    '    #[cfg(windows)]
+    std::thread::spawn(move || {
+        start_query_session_count(ipc_sender.clone());
+    });
+    // F5AcessoRemoto (f5/marca.sh): a bandeja sai quando o serviço some (f5_vigia_servico).
+    #[cfg(windows)]
+    std::thread::spawn(f5_vigia_servico);'
+trocar "bandeja: sai (e tira o ícone) quando o vigia manda" "$TRAY_RS" \
+    '        *control_flow = ControlFlow::WaitUntil(
+            std::time::Instant::now() + std::time::Duration::from_millis(100),
+        );' \
+    '        *control_flow = ControlFlow::WaitUntil(
+            std::time::Instant::now() + std::time::Duration::from_millis(100),
+        );
+        // F5AcessoRemoto (f5/marca.sh): serviço parado: tira o ícone e encerra a bandeja.
+        #[cfg(windows)]
+        if F5_SAIR.load(std::sync::atomic::Ordering::SeqCst) {
+            drop(_tray_icon.lock().unwrap().take());
+            *control_flow = ControlFlow::Exit;
+            return;
+        }'
+trocar "bandeja: o pipe respondeu (ao conectar)" "$TRAY_RS" \
+    '        if let Ok(mut c) = crate::ipc::connect(1000, "").await {
+            let mut timer = crate::rustdesk_interval(tokio::time::interval(Duration::from_secs(1)));' \
+    '        if let Ok(mut c) = crate::ipc::connect(1000, "").await {
+            f5_pipe_respondeu(); // F5AcessoRemoto (f5/marca.sh)
+            let mut timer = crate::rustdesk_interval(tokio::time::interval(Duration::from_secs(1)));'
+trocar "bandeja: o pipe respondeu (a cada contagem)" "$TRAY_RS" \
+    '                            Ok(Some(Data::ControlledSessionCount(count))) => {
+                                if count != last_count {' \
+    '                            Ok(Some(Data::ControlledSessionCount(count))) => {
+                                f5_pipe_respondeu(); // F5AcessoRemoto (f5/marca.sh)
+                                if count != last_count {'
+trocar "bandeja: com o serviço parado, espera até 15 s e sai sem ícone" "$CORE_MAIN" \
+    '        } else if args[0] == "--tray" {
+            if !crate::check_process("--tray", true) {' \
+    '        } else if args[0] == "--tray" {
+            // F5AcessoRemoto (f5/marca.sh): no Windows, a bandeja só aparece com o serviço no ar.
+            // Aberta com ele parado (no login, por exemplo), espera até 15 s e sai sem ícone; o
+            // --server a abre de novo quando o serviço voltar.
+            #[cfg(windows)]
+            {
+                let inicio = std::time::Instant::now();
+                while !crate::platform::is_self_service_running() {
+                    if inicio.elapsed() >= std::time::Duration::from_secs(15) {
+                        log::info!("F5AcessoRemoto: serviço parado; a bandeja não abre");
+                        return None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+            }
+            if !crate::check_process("--tray", true) {'
+# B. A bandeja volta com o serviço. O --server do Windows (aberto pelo serviço na sessão do
+#    console) abre a bandeja dessa sessão como o usuário dela (run_exe_in_cur_session: como SYSTEM,
+#    usa o token do Explorer da sessão), como o --server do Linux já faz. Não duplica: só roda uma
+#    bandeja por sessão (try_lock_tray_single_instance, a trava Local\<programa>_tray). Tenta por até
+#    1 minuto, até o Explorer da sessão existir.
+trocar "bandeja: o --server do Windows abre a bandeja da sessão" "$CORE_MAIN" \
+    '            #[cfg(windows)]
+            crate::privacy_mode::restore_reg_connectivity(true, false);' \
+    '            #[cfg(windows)]
+            crate::privacy_mode::restore_reg_connectivity(true, false);
+            // F5AcessoRemoto (f5/marca.sh): a bandeja volta junto com o serviço.
+            #[cfg(windows)]
+            std::thread::spawn(|| {
+                let exe = std::env::current_exe()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                for _ in 0..12 {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    match crate::platform::run_exe_in_cur_session(&exe, vec!["--tray"], true) {
+                        Ok(_) => break,
+                        Err(err) => log::info!("F5AcessoRemoto: a bandeja ainda não abriu: {err}"),
+                    }
+                }
+            });'
+
 secao "Comum: logo e ícone da interface (flutter/assets)"
 # A interface (common.dart, _Logo) procura assets/logo_light.png no tema claro e
 # assets/logo_dark.png no tema escuro, e mostra na coluna da esquerda (cliente personalizado).

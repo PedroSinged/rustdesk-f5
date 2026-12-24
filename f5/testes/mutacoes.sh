@@ -115,6 +115,13 @@ m6_download() { trocar_em .github/workflows/f5-windows.yml 's/if \(\$shaIdd -ne 
 m6_pip_git() { trocar_em .github/workflows/f5-linux.yml 's/appimage-builder\.git\@[0-9a-f]{40}/appimage-builder.git/' && fechar; }
 m7_sobre_ramo() { trocar_em f5/marca.sh 's{^FONTE_COMMIT_URL="\$FONTE_URL/tree/\$COMMIT"$}{FONTE_COMMIT_URL="\$FONTE_URL"}m'; }
 m7_leiame_fora() { trocar_em .github/workflows/f5-windows.yml 's/\n            SignOutput\/LEIA-ME-[^\n]*//' && fechar; }
+m8_janela_servidor() { trocar_em f5/marca.sh 's/        let no_server = no_server \|\| crate::platform::is_installed\(\);\n//'; }
+m8_janela_outro_ponto() { printf '\n#[allow(dead_code)]\nfn f5_mutacao() {\n    crate::start_server(false, false);\n}\n' >> src/core_main.rs && fechar; }
+m8_status() { trocar_em f5/marca.sh 's/            status_num: -2,\x27/            status_num: -1,\x27/'; }
+m8_mensagem() { trocar_em f5/marca.sh 's/O acesso remoto está desligado\. A F5 liga quando for atender\./Pronto./'; }
+m8_bandeja_pipe() { trocar_em f5/marca.sh 's/if crate::platform::is_self_service_running\(\) \|\| pipe_recente \{/if crate::platform::is_self_service_running() \&\& pipe_recente {/'; }
+m8_bandeja_sem_vigia() { trocar_em f5/marca.sh 's/    std::thread::spawn\(f5_vigia_servico\);\x27/    let _ = f5_vigia_servico;\x27/'; }
+m8_bandeja_nao_volta() { trocar_em f5/marca.sh 's/run_exe_in_cur_session\(&exe, vec!\["--tray"\], true\)/run_exe_in_cur_session(\&exe, vec!["--cm"], true)/'; }
 
 #            nome                 regra  ferramenta  o que planta
 MUTACOES=(
@@ -162,6 +169,13 @@ MUTACOES=(
     "m6_pip_git|6||o pip instala de um repositório git sem commit fixo"
     "m7_sobre_ramo|7||o Sobre aponta para o repositório, não para o commit"
     "m7_leiame_fora|7||o build do Windows não põe o LEIA-ME no artefato"
+    "m8_janela_servidor|8||a janela do programa instalado volta a virar servidor"
+    "m8_janela_outro_ponto|8||um segundo ponto da janela chama start_server"
+    "m8_status|8||sem o serviço, o status volta a ser o -1 de sempre"
+    "m8_mensagem|8||a janela não diz que o acesso remoto está desligado"
+    "m8_bandeja_pipe|8||a bandeja sai por uma falha rápida do pipe"
+    "m8_bandeja_sem_vigia|8||a bandeja não vigia o serviço"
+    "m8_bandeja_nao_volta|8||o --server não abre a bandeja de volta"
 )
 
 PEGOU=0

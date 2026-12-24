@@ -52,6 +52,9 @@ de usuário ou detalhe da rede da F5 no código, nos commits ou nos relatórios.
 - WebRTC desligado dos dois lados (1.5.x): o ICE dele fala com servidores STUN de fora.
 - Nada que esconda o programa do antivírus, do módulo do banco ou do usuário: o acesso remoto da F5 é
   sempre visível.
+- Com o programa instalado e o serviço parado, nada dele aceita acesso (a janela espera o serviço, a
+  bandeja sai) e a janela diz que o acesso remoto está desligado (regra 8). Isso é parar o programa,
+  não escondê-lo: com o serviço no ar, tudo aparece.
 
 ## Branches, builds e versões
 
