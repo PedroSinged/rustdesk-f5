@@ -57,6 +57,24 @@ jobs:
       - name: Testes dos instaladores
         run: |
           bash f5/testes/instalar-linux-teste.sh
+          bash f5/testes/instalar-macos-teste.sh
+
+  # O instalador do macOS com o bash 3.2 e as ferramentas BSD de um macOS de verdade (o mundo de
+  # fora continua falso: nada é instalado no runner).
+  testes-macos:
+    name: Teste do instalador no macOS (bash 3.2)
+    runs-on: macos-14
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Teste do instalador do macOS
+        run: |
+          /bin/bash --version | head -1
+          /bin/bash f5/testes/instalar-macos-teste.sh
 
   mutacoes:
     name: Provar que a verificação pega erro

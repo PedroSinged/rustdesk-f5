@@ -115,7 +115,7 @@ rodar() { # rótulo, respostas (uma por linha); roda o script e guarda saída e 
     CENARIOS=$((CENARIOS + 1))
     printf '\n== %s\n' "$1"
     shift
-    printf '%s\n' "$@" > "$TMP/respostas"
+    printf '%s\n' ${1+"$@"} > "$TMP/respostas"
     F5_RAIZ="$R" F5_ESTADO="$E" F5_TTY="$TMP/respostas" F5_TTY_SAIDA=/dev/null F5_ESPERA_SEG=2 \
         PATH="$BIN:$PATH" bash "$SCRIPT" "$TMP/pacote/f5acessoremoto-1.4.9-x86_64.deb" \
         > "$TMP/saida" 2>&1
