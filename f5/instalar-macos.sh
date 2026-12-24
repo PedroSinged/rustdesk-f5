@@ -28,11 +28,23 @@
 # aberto"). Libere SÓ este app em Ajustes do Sistema > Privacidade e Segurança > "Abrir Mesmo
 # Assim". Não desligue o Gatekeeper nem nenhuma proteção do sistema inteiro.
 #
+# Como roda como root, ele se protege de quem não é root:
+#   - o .dmg é copiado para uma pasta só do root antes da conferência, e é essa cópia que se
+#     monta; o app sai dela para a pasta privada, vira do root (root:wheel, sem escrita para
+#     outros) e só então vai para /Applications. Ninguém troca o .dmg ou o app no meio do caminho;
+#   - o PATH é só o das pastas do sistema, não o de quem chamou;
+#   - o RustDesk.app antigo só roda como root se tudo nele for do root; senão, o ID é lido como
+#     a pessoa logada (o antigo e o novo do mesmo jeito, para comparar);
+#   - nas pastas dos usuários (/Users), quem copia, renomeia e apaga é o próprio usuário (sudo -u),
+#     e um caminho com link simbólico fica de fora.
+#
 # Compatível com o bash 3.2 que vem no macOS. Para os testes (f5/testes/instalar-macos-teste.sh):
 # F5_RAIZ põe todos os caminhos dentro de uma pasta, F5_TTY e F5_TTY_SAIDA trocam o terminal,
-# F5_ESPERA_SEG muda o tempo de espera.
+# F5_ESPERA_SEG muda o tempo de espera e F5_PATH põe os comandos falsos no PATH.
 set -euo pipefail
 umask 077
+PATH="${F5_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
+export PATH
 
 RAIZ="${F5_RAIZ:-}"
 TTY="${F5_TTY:-/dev/tty}"
@@ -84,29 +96,65 @@ pergunta_secreta() {
 sha256() {
     if command -v shasum >/dev/null; then shasum -a 256 "$1"; else sha256sum "$1"; fi | awk '{ print tolower($1) }'
 }
-ler_id() { # binário -> ID (o --get-id pergunta ao serviço)
+pedir_id() { # binário [uid] -> saída do --get-id; com uid, roda como esse usuário
+    if [ -n "${2:-}" ]; then
+        sudo -u "#$2" -- "$1" --get-id
+    else
+        "$1" --get-id
+    fi
+}
+ler_id() { # binário [uid] -> ID (o --get-id pergunta ao serviço)
     local id="" n=0
     while [ "$n" -lt 10 ]; do
-        id="$("$1" --get-id 2>/dev/null | tr -d '\r' | grep -E '^[A-Za-z0-9_-]{6,}$' | tail -n 1 || true)"
+        id="$(pedir_id "$1" "${2:-}" 2>/dev/null | tr -d '\r' | grep -E '^[A-Za-z0-9_-]{6,}$' | tail -n 1 || true)"
         [ -n "$id" ] && break
         n=$((n + 1))
         sleep "$(( ESPERA > 30 ? 3 : 0 ))"
     done
     printf '%s' "$id"
 }
+so_do_root() { # pasta -> 0 se tudo nela é do root e ninguém além dele pode gravar
+    local achou
+    [ -d "$1" ] || return 1
+    achou="$(find "$1" \( ! -user root -o -perm -020 -o -perm -002 \) -print 2>/dev/null)" || return 1
+    [ -z "$achou" ]
+}
 # Pastas de configuração: a do root (serviço) e a de cada usuário em /Users. Saída: "dono|pasta".
 pastas_config() {
-    local p="Library/Preferences/$ORG.$ANTIGO_NOME" h
+    local p="Library/Preferences/$ORG.$ANTIGO_NOME" h u
     if [ -d "$RAIZ/var/root/$p" ]; then
         printf 'root|%s\n' "$RAIZ/var/root/$p"
     fi
     for h in "$RAIZ"/Users/*; do
         [ -d "$h/$p" ] || continue
-        printf '%s|%s\n' "$(basename "$h")" "$h/$p"
+        # Com link simbólico no caminho, o root iria parar onde o usuário apontou.
+        if [ -L "$h" ] || [ -L "$h/Library" ] || [ -L "$h/Library/Preferences" ] || [ -L "$h/$p" ]; then
+            printf '   AVISO: %s passa por link simbólico; a configuração desse usuário fica de fora\n' "$h/$p" >&2
+            continue
+        fi
+        u="$(stat -f %Su "$h/$p")"
+        if [ -z "$u" ] || [ "$u" = root ]; then
+            printf '   AVISO: %s não é de um usuário do Mac (%s); fica de fora\n' "$h/$p" "${u:-?}" >&2
+            continue
+        fi
+        printf '%s|%s\n' "$u" "$h/$p"
     done
 }
 uid_console() {
     stat -f %u /dev/console 2>/dev/null || printf ''
+}
+PRIVADA=""          # pasta só do root com a cópia do .dmg (e onde ele é montado)
+MONTAGEM=""
+# Desmonta o .dmg (se ficou montado) e apaga a pasta privada (se nada ficou montado nela).
+# shellcheck disable=SC2317 # chamada pelo trap EXIT e pela volta
+limpar() {
+    if [ -n "$MONTAGEM" ]; then
+        hdiutil detach -quiet "$MONTAGEM" >/dev/null 2>&1 && MONTAGEM=""
+    fi
+    if [ -z "$MONTAGEM" ] && [ -n "$PRIVADA" ]; then
+        rm -rf -- "$PRIVADA"
+        PRIVADA=""
+    fi
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -129,7 +177,13 @@ if [ -z "$SOMAS" ] || [ ! -f "$SOMAS" ]; then
 fi
 esperado="$(awk -v n="$(basename "$DMG")" '{ f = $2; sub(/^\*/, "", f); if (f == n) print tolower($1) }' "$SOMAS" | head -n 1)"
 [ -n "$esperado" ] || para "o $(basename "$SOMAS") não tem linha para $(basename "$DMG")"
-calculado="$(sha256 "$DMG")"
+# A cópia fica numa pasta só do root dentro do /tmp (que ninguém mais pode renomear); o SHA-256
+# conferido é o dela, e é ela que se monta no passo 5.
+PRIVADA="$(mktemp -d "/tmp/$NOVO_NOME-instalar.XXXXXX")"
+trap limpar EXIT
+COPIA="$PRIVADA/$(basename "$DMG")"
+cp -- "$DMG" "$COPIA"
+calculado="$(sha256 "$COPIA")"
 [ "$calculado" = "$esperado" ] || para "o SHA-256 do .dmg não confere com o SHA256SUMS (esperado $esperado, deu $calculado). Baixe de novo do build."
 msg "   ok: $calculado"
 
@@ -203,19 +257,17 @@ fi
 # ---------------------------------------------------------------------------------------------
 # Daqui para a frente o Mac muda. Tudo que for criado fica anotado para a volta automática.
 # (Listas como texto, uma linha por item: o bash 3.2 do macOS tem problema com array vazio.)
-CRIADAS=""          # pastas de configuração do F5AcessoRemoto criadas por este script
-MOVIDAS=""          # "backup|original": pastas do F5AcessoRemoto que já existiam
+CRIADAS=""          # "dono|pasta": pastas de configuração do F5AcessoRemoto criadas por este script
+MOVIDAS=""          # "backup|original": pastas do F5AcessoRemoto do root que já existiam
+QUEM_ID=""          # vazio: o ID é lido como root; senão, o uid de quem lê (ver o passo 4)
 ANTIGO_PARADO=0
 NOVO_COPIADO=0
 TERMINOU=0
 BACKUP=""
-MONTAGEM=""
 # shellcheck disable=SC2317 # chamada pelo trap EXIT
 voltar() {
     local rc=$?
-    if [ -n "$MONTAGEM" ]; then
-        hdiutil detach -quiet "$MONTAGEM" >/dev/null 2>&1 || true
-    fi
+    limpar
     [ "$TERMINOU" = 1 ] && return 0
     printf '\n== Algo deu errado (saída %s). Voltando ao que era antes.\n' "$rc" >&2
     if [ "$NOVO_COPIADO" = 1 ]; then
@@ -235,7 +287,12 @@ voltar() {
     local p
     while IFS= read -r p; do
         [ -n "$p" ] || continue
-        rm -rf -- "$p" && printf '   apagada: %s\n' "$p" >&2
+        # A pasta de um usuário é apagada por ele mesmo (o caminho é dele).
+        if [ "${p%%|*}" = root ]; then
+            rm -rf -- "${p#*|}"
+        else
+            sudo -u "${p%%|*}" -- rm -rf -- "${p#*|}"
+        fi && printf '   apagada: %s\n' "${p#*|}" >&2
     done <<EOF
 $CRIADAS
 EOF
@@ -262,7 +319,14 @@ if [ "$TEM_ANTIGO" = 1 ]; then
     BACKUP="$RAIZ/Library/Application Support/$NOVO_NOME-troca/$(date +%Y%m%d-%H%M%S)"
     mkdir -p "$BACKUP"
     chmod 700 "$RAIZ/Library/Application Support/$NOVO_NOME-troca" "$BACKUP"
-    ID_ANTIGO="$(ler_id "$ANTIGO_BIN")"
+    # O RustDesk.app que alguém além do root pode ter alterado (o normal quando foi arrastado para
+    # Aplicativos) não roda como root: o ID é lido como a pessoa logada, e o do F5AcessoRemoto
+    # também, no passo 5, para comparar do mesmo jeito.
+    if ! so_do_root "$ANTIGO_APP"; then
+        QUEM_ID="$UID_CONSOLE"
+        msg "   o RustDesk.app não é só do administrador: o ID é lido como a pessoa logada (uid $QUEM_ID)"
+    fi
+    ID_ANTIGO="$(ler_id "$ANTIGO_BIN" "$QUEM_ID")"
     [ -n "$ID_ANTIGO" ] || para "não consegui ler o ID do RustDesk comum (o serviço dele está rodando?). Nada foi alterado."
     msg "   ID do RustDesk comum: $ID_ANTIGO"
 
@@ -279,22 +343,39 @@ if [ "$TEM_ANTIGO" = 1 ]; then
 
     while IFS='|' read -r dono pasta; do
         [ -n "$pasta" ] || continue
+        # O backup é do root e só ele lê (o cp -R copia um link como link, sem segui-lo).
         cp -Rp "$pasta" "$BACKUP/$dono-$ANTIGO_NOME"
         nova="$(dirname "$pasta")/$ORG.$NOVO_NOME"
-        if [ -e "$nova" ]; then
-            mv "$nova" "$BACKUP/$dono-$NOVO_NOME-antes"
-            MOVIDAS="$MOVIDAS$BACKUP/$dono-$NOVO_NOME-antes|$nova
+        if [ "$dono" = root ]; then
+            if [ -e "$nova" ]; then
+                mv "$nova" "$BACKUP/$dono-$NOVO_NOME-antes"
+                MOVIDAS="$MOVIDAS$BACKUP/$dono-$NOVO_NOME-antes|$nova
 "
-            msg "   AVISO: já havia $nova (guardado no backup)"
+                msg "   AVISO: já havia $nova (guardado no backup)"
+            fi
+            cp -Rp "$pasta" "$nova"
+            CRIADAS="${CRIADAS}root|$nova
+"
+            for f in "$nova"/"$ANTIGO_NOME"*; do
+                [ -e "$f" ] || continue
+                mv "$f" "$nova/$NOVO_NOME${f##*/"$ANTIGO_NOME"}"
+            done
+            [ -f "$nova/$NOVO_NOME.toml" ] || para "a configuração do serviço não tem $ANTIGO_NOME.toml (onde fica o ID)"
+        else
+            # Pasta de usuário: quem copia e renomeia é o próprio usuário, então um link que ele
+            # ponha no caminho não leva o root a lugar nenhum. Se a do F5 já existe, fica como está.
+            if [ -e "$nova" ] || [ -L "$nova" ]; then
+                msg "   AVISO: já havia $nova; a configuração de $dono fica como está"
+                continue
+            fi
+            sudo -u "$dono" -- cp -Rp -- "$pasta" "$nova"
+            CRIADAS="$CRIADAS$dono|$nova
+"
+            for f in "$nova"/"$ANTIGO_NOME"*; do
+                [ -e "$f" ] || continue
+                sudo -u "$dono" -- mv -- "$f" "$nova/$NOVO_NOME${f##*/"$ANTIGO_NOME"}"
+            done
         fi
-        cp -Rp "$pasta" "$nova"
-        CRIADAS="$CRIADAS$nova
-"
-        for f in "$nova"/"$ANTIGO_NOME"*; do
-            [ -e "$f" ] || continue
-            mv "$f" "$nova/$NOVO_NOME${f##*/"$ANTIGO_NOME"}"
-        done
-        [ -f "$nova/$NOVO_NOME.toml" ] || [ "$dono" != "root" ] || para "a configuração do serviço não tem $ANTIGO_NOME.toml (onde fica o ID)"
         msg "   configuração de $dono: $pasta -> $nova"
     done <<EOF
 $(pastas_config)
@@ -304,14 +385,20 @@ EOF
 fi
 
 passo "5. Instalação do app"
-MONTAGEM="$(mktemp -d "${TMPDIR:-/tmp}/f5-dmg.XXXXXX")"
-hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MONTAGEM" "$DMG"
+# Monta a cópia conferida no passo 1, dentro da pasta privada; o app vai primeiro para a pasta
+# privada, vira do root (root:wheel, sem escrita para outros) e só então vai para /Applications.
+MONTAGEM="$PRIVADA/montagem"
+mkdir "$MONTAGEM"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$MONTAGEM" "$COPIA"
 [ -d "$MONTAGEM/$NOVO_NOME.app" ] || para "o .dmg não tem o $NOVO_NOME.app"
-NOVO_COPIADO=1
-ditto "$MONTAGEM/$NOVO_NOME.app" "$NOVO_APP"
+ditto "$MONTAGEM/$NOVO_NOME.app" "$PRIVADA/$NOVO_NOME.app"
 hdiutil detach -quiet "$MONTAGEM"
 rmdir "$MONTAGEM" 2>/dev/null || true
 MONTAGEM=""
+chown -R root:wheel "$PRIVADA/$NOVO_NOME.app"
+chmod -R go-w "$PRIVADA/$NOVO_NOME.app"
+NOVO_COPIADO=1
+mv "$PRIVADA/$NOVO_NOME.app" "$NOVO_APP"
 msg "   $NOVO_NOME.app copiado para /Applications"
 msg ""
 msg "   AGORA, NO MAC (a pessoa logada):"
@@ -329,7 +416,7 @@ while [ ! -f "$NOVO_DAEMON" ] && [ "$n" -lt "$ESPERA" ]; do
     n=$((n + 1))
 done
 [ -f "$NOVO_DAEMON" ] || para "o serviço do $NOVO_NOME não foi instalado a tempo (a pessoa abriu o app e aceitou?)"
-ID_NOVO="$(ler_id "$NOVO_BIN")"
+ID_NOVO="$(ler_id "$NOVO_BIN" "$QUEM_ID")"
 [ -n "$ID_NOVO" ] || para "não consegui ler o ID do $NOVO_NOME"
 if [ -n "$ID_ANTIGO" ] && [ "$ID_NOVO" != "$ID_ANTIGO" ]; then
     para "o ID mudou ($ID_ANTIGO -> $ID_NOVO): a configuração não foi aproveitada"

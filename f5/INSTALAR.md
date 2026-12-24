@@ -27,6 +27,18 @@ Bancada). É preciso abrir o PowerShell como administrador e deixar o instalador
 
 Se algo dá errado no meio, ele volta sozinho ao RustDesk comum.
 
+**O que o script faz para não ser enganado** (ele roda como root):
+
+- copia o pacote para uma pasta só do root antes de conferir o SHA-256, e instala essa cópia. Trocar o arquivo da
+  pasta de download depois da conferência não muda nada. O `apt-get` pode avisar que baixa "unsandboxed as root":
+  é o normal para um arquivo numa pasta só do root;
+- usa só os comandos das pastas do sistema, não o PATH de quem chamou;
+- nas pastas dos usuários (`/home`), quem copia a configuração é o próprio usuário. Uma pasta que passa por link
+  simbólico fica de fora (com aviso), e uma pasta do F5AcessoRemoto que já existe fica como está.
+
+O `SHA256SUMS` só prova que o arquivo é o do mesmo build se veio junto com ele, do mesmo artefato. Na dúvida, compare o
+SHA-256 que o script mostra com o que a F5 anotou para o build.
+
 **Senha nova.** Ela só é pedida quando não há uma para manter. Na 1.4.9, a senha só pode ser passada ao programa pela
 linha de comando. Enquanto o comando roda (menos de um segundo), outro usuário logado na máquina poderia vê-la na lista
 de processos. Por isso o script avisa e para se houver outro usuário logado. Também dá para escolher o modo 2.
@@ -74,6 +86,16 @@ O script recusa rodar fora do Debian e do Ubuntu, para não adivinhar.
    sozinho ao RustDesk comum.
 
 Sem ninguém logado no Mac, o script não roda: alguém precisa abrir o app e liberar as permissões.
+
+**O que o script faz para não ser enganado** (ele roda como administrador):
+
+- copia o `.dmg` para uma pasta só do root antes de conferir o SHA-256 e monta essa cópia. O app passa a ser do root
+  (`root:wheel`, sem escrita para outros) ainda nessa pasta, e só então vai para Aplicativos;
+- o `RustDesk.app` antigo só roda como root se tudo nele for do root. Quando ele foi arrastado para Aplicativos (o
+  normal), o ID é lido como a pessoa logada, e o do F5AcessoRemoto também, para comparar do mesmo jeito;
+- nas pastas dos usuários, quem copia a configuração é o próprio usuário. Uma pasta que passa por link simbólico fica de
+  fora;
+- usa só os comandos das pastas do sistema.
 
 ## Voltar ao RustDesk comum
 

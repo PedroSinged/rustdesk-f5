@@ -2,8 +2,8 @@
 # f5/testes/instalar-macos-teste.sh: testa o f5/instalar-macos.sh com o mundo de fora falso.
 #
 # Cada cenário roda numa pasta temporária: uma raiz falsa (F5_RAIZ, com /Applications, /Library,
-# /var/root e /Users) e comandos falsos na frente do PATH (uname, id, stat, who, pkill, launchctl,
-# hdiutil, ditto). Os dois apps (RustDesk.app e F5AcessoRemoto.app) são scripts falsos; o
+# /var/root e /Users) e comandos falsos no PATH (uname, id, stat, who, pkill, launchctl,
+# hdiutil, ditto, chown, sudo). Os dois apps (RustDesk.app e F5AcessoRemoto.app) são scripts falsos; o
 # F5AcessoRemoto falso lê o ID da configuração copiada. O "ditto" falso também faz o papel da
 # pessoa que abre o app e aceita instalar o serviço (cria o plist do serviço), menos no cenário em
 # que ninguém aceita. Roda no bash 3.2 do macOS e no bash 5; não toca no sistema.
@@ -30,9 +30,18 @@ falso() { # nome, corpo
     printf '#!/usr/bin/env bash\nE="$F5_ESTADO"\necho "$(basename "$0") $*" >> "$E/chamadas"\n%s\n' "$2" > "$BIN/$1"
     chmod +x "$BIN/$1"
 }
-falso uname 'case "$1" in -s) [ -e "$E/linux" ] && echo Linux || echo Darwin ;; -m) cat "$E/chip" ;; *) echo Darwin ;; esac'
+falso uname '[ -e "$E/trocar-dmg" ] && printf "dmg malicioso\n" >> "$F5_DMG"
+case "$1" in -s) [ -e "$E/linux" ] && echo Linux || echo Darwin ;; -m) cat "$E/chip" ;; *) echo Darwin ;; esac'
 falso id 'if [ "$1" = "-u" ]; then [ -e "$E/naoroot" ] && echo 501 || echo 0; else command id "$@"; fi'
-falso stat 'if [ "$3" = "/dev/console" ]; then cat "$E/console"; else exit 1; fi'
+# stat -f %u /dev/console: quem está na tela; stat -f %Su CAMINHO: o dono é o nome da pasta em /Users.
+falso stat '
+if [ "$1" = "-f" ] && [ "$2" = "%u" ] && [ "$3" = "/dev/console" ]; then cat "$E/console"
+elif [ "$1" = "-f" ] && [ "$2" = "%Su" ]; then
+    case "$3" in */Users/*) h="${3#*/Users/}"; echo "${h%%/*}" ;; *) echo root ;; esac
+else exit 1; fi'
+# sudo -u QUEM -- COMANDO...: roda o comando (o teste não troca de usuário de verdade).
+falso sudo 'q=""; while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do [ "$1" = "-u" ] && q="$2"; shift; done; [ "$#" -gt 0 ] && shift; F5_COMO="$q" "$@"'
+falso chown 'exit 0'
 falso who '[ -e "$E/who" ] && cat "$E/who"; exit 0'
 falso pkill 'exit 0'
 falso launchctl '
@@ -44,6 +53,9 @@ exit 0'
 # hdiutil attach -quiet -nobrowse -readonly -mountpoint DIR DMG: "monta" um app falso em DIR.
 falso hdiutil '
 if [ "$1" = "attach" ]; then
+    for a in "$@"; do d="$a"; done
+    printf "%s" "$d" > "$E/montado-de"
+    if command -v shasum >/dev/null; then shasum -a 256 "$d"; else sha256sum "$d"; fi | cut -c1-64 > "$E/montado-sha"
     m=""; while [ "$#" -gt 0 ]; do [ "$1" = "-mountpoint" ] && m="$2"; shift; done
     a="$m/F5AcessoRemoto.app/Contents/MacOS"
     mkdir -p "$a"
@@ -68,6 +80,7 @@ cat > "$TMP/rustdesk-falso" <<'FIM'
 #!/usr/bin/env bash
 E="$F5_ESTADO"
 echo "RustDesk $*" >> "$E/chamadas"
+echo "RustDesk como ${F5_COMO:-root}: $*" >> "$E/quem"
 [ "$1" = "--get-id" ] && [ -e "$E/ativo-rustdesk" ] && sed -n "s/^id = .\(.*\).$/\1/p" "$F5_RAIZ/var/root/Library/Preferences/com.carriez.RustDesk/RustDesk.toml"
 exit 0
 FIM
@@ -142,7 +155,7 @@ rodar() { # rótulo, respostas...
     shift
     printf '%s\n' ${1+"$@"} > "$TMP/respostas"
     F5_RAIZ="$R" F5_ESTADO="$E" F5_APP_FALSO="$TMP/f5-falso" F5_TTY="$TMP/respostas" F5_TTY_SAIDA=/dev/null \
-        F5_ESPERA_SEG=2 PATH="$BIN:$PATH" bash "$SCRIPT" "$TMP/dmg/F5AcessoRemoto-1.4.9-arm64.dmg" \
+        F5_ESPERA_SEG=2 F5_DMG="$TMP/dmg/F5AcessoRemoto-1.4.9-arm64.dmg" F5_PATH="$BIN:$PATH" bash "$SCRIPT" "$TMP/dmg/F5AcessoRemoto-1.4.9-arm64.dmg" \
         > "$TMP/saida" 2>&1
     RC=$?
 }
@@ -184,6 +197,12 @@ rodar "troca, modo senha, mantendo a senha" "1" "s"
 confere '[ "$RC" -eq 0 ]' "termina bem"
 confere '[ -f "$R/var/root/$PREF.F5AcessoRemoto/F5AcessoRemoto.toml" ] && [ -f "$R/var/root/$PREF.F5AcessoRemoto/F5AcessoRemoto2.toml" ] && [ -f "$R/var/root/$PREF.F5AcessoRemoto/peers/par.toml" ]' "configuração do serviço renomeada (com peers)"
 confere '[ -f "$R/Users/$USUARIO/$PREF.F5AcessoRemoto/F5AcessoRemoto.toml" ]' "configuração do usuário também"
+confere 'grep -q "^sudo -u $USUARIO -- cp -Rp -- " "$E/chamadas" && grep -q "^sudo -u $USUARIO -- mv -- " "$E/chamadas"' "a do usuário é copiada e renomeada pelo próprio usuário (sudo -u)"
+confere 'grep -q "^sudo -u #501 -- .*/RustDesk.app/Contents/MacOS/RustDesk --get-id" "$E/chamadas" && grep -q "^RustDesk como #501: --get-id" "$E/quem" && ! grep -q "^RustDesk como root:" "$E/quem"' "o RustDesk.app que não é só do root não roda como root (o ID é lido como a pessoa logada)"
+confere 'grep -q "^sudo -u #501 -- .*/F5AcessoRemoto.app/Contents/MacOS/F5AcessoRemoto --get-id" "$E/chamadas"' "o ID do F5AcessoRemoto é lido do mesmo jeito, para comparar"
+confere 'case "$(cat "$E/montado-de")" in "$TMP/dmg/"*) false ;; */F5AcessoRemoto-instalar.*/F5AcessoRemoto-1.4.9-arm64.dmg) true ;; *) false ;; esac' "monta a cópia conferida (pasta só do root), não o arquivo da pasta de download"
+confere 'grep -q "^chown -R root:wheel .*/F5AcessoRemoto-instalar\.[^/]*/F5AcessoRemoto.app$" "$E/chamadas"' "o app vira do root (root:wheel) ainda na pasta privada, antes de ir para /Applications"
+confere '[ ! -e "$(dirname "$(cat "$E/montado-de")")" ]' "a pasta privada é apagada no fim"
 confere 'grep -q "ID $ID_ANTIGO" "$TMP/saida"' "o ID ficou o mesmo"
 confere 'grep -q "$SENHA_GUARDADA" "$R/var/root/$PREF.F5AcessoRemoto/F5AcessoRemoto.toml"' "a senha guardada foi junto"
 confere '[ ! -e "$E/senha-definida" ]' "não definiu senha nova"
@@ -225,13 +244,60 @@ confere '[ ! -e "$R/Applications/F5AcessoRemoto.app" ]' "volta: F5AcessoRemoto.a
 confere '[ -d "$R/Applications/RustDesk.app" ] && [ -e "$E/ativo-rustdesk" ]' "volta: RustDesk comum no lugar e religado"
 confere '[ -f "$R/var/root/$PREF.F5AcessoRemoto/antigo.txt" ] && [ ! -f "$R/var/root/$PREF.F5AcessoRemoto/F5AcessoRemoto.toml" ]' "volta: a pasta do F5 que já existia foi devolvida"
 
-maquina rustdesk senha
+maquina rustdesk senha usuario
 touch "$E/id-errado"
 rodar "ID diferente: volta sozinho" "1" "s"
 confere '[ "$RC" -ne 0 ] && grep -q "o ID mudou" "$TMP/saida"' "para quando o ID não é o mesmo"
 confere '[ ! -e "$R/Applications/F5AcessoRemoto.app" ] && [ ! -e "$R/Library/LaunchDaemons/com.carriez.F5AcessoRemoto_service.plist" ]' "volta: app e serviço do F5 removidos"
 confere '[ -d "$R/Applications/RustDesk.app" ] && [ -e "$E/ativo-rustdesk" ]' "volta: RustDesk comum religado"
 confere '[ ! -d "$R/var/root/$PREF.F5AcessoRemoto" ]' "volta: a configuração do F5 criada foi apagada"
+confere '[ ! -d "$R/Users/$USUARIO/$PREF.F5AcessoRemoto" ] && grep -q "^sudo -u $USUARIO -- rm -rf -- " "$E/chamadas"' "volta: a do usuário também, apagada por ele mesmo"
+
+maquina rustdesk senha
+sha_original="$(soma "$TMP/dmg/F5AcessoRemoto-1.4.9-arm64.dmg" | cut -c1-64)"
+touch "$E/trocar-dmg"
+rodar ".dmg trocado na pasta de download depois da conferência" "1" "s"
+confere '[ "$RC" -eq 0 ]' "termina bem"
+confere 'grep -q "dmg malicioso" "$TMP/dmg/F5AcessoRemoto-1.4.9-arm64.dmg"' "(o arquivo da pasta de download foi mesmo trocado)"
+confere '[ "$(cat "$E/montado-sha")" = "$sha_original" ]' "o que foi montado é o .dmg conferido, não o trocado"
+
+maquina rustdesk senha usuario
+mkdir -p "$R/Users/$USUARIO/$PREF.F5AcessoRemoto"
+printf 'da usuária\n' > "$R/Users/$USUARIO/$PREF.F5AcessoRemoto/meu.txt"
+rodar "usuária que já tem a pasta do F5AcessoRemoto" "1" "s"
+confere '[ "$RC" -eq 0 ]' "termina bem"
+confere '[ -f "$R/Users/$USUARIO/$PREF.F5AcessoRemoto/meu.txt" ] && [ ! -e "$R/Users/$USUARIO/$PREF.F5AcessoRemoto/F5AcessoRemoto.toml" ]' "a pasta da usuária fica como estava"
+confere 'grep -q "a configuração de $USUARIO fica como está" "$TMP/saida"' "avisa"
+
+case "$(uname -s)" in
+    Linux | Darwin)
+        maquina rustdesk senha
+        mkdir -p "$R/Users/$USUARIO/Library/Preferences"
+        ln -s "$R/var/root/$PREF.RustDesk" "$R/Users/$USUARIO/$PREF.RustDesk"
+        rodar "link simbólico da usuária para a configuração do root" "1" "s"
+        confere '[ "$RC" -eq 0 ]' "termina bem"
+        confere 'grep -q "passa por link simbólico" "$TMP/saida"' "avisa e deixa a pasta da usuária de fora"
+        confere '[ -f "$R/var/root/$PREF.RustDesk/RustDesk.toml" ] && [ ! -e "$R/var/root/$PREF.RustDesk/F5AcessoRemoto.toml" ]' "a configuração do root não foi renomeada pelo caminho da usuária"
+        confere '[ ! -e "$R/Users/$USUARIO/$PREF.F5AcessoRemoto" ]' "nada criado para a usuária" ;;
+esac
+
+# O PATH de quem chama não vale: sem F5_PATH, o script usa só as pastas do sistema. (Só sem ser
+# root: aqui ele roda com os comandos de verdade e para no passo 2, antes de mudar qualquer coisa.)
+if [ "$(id -u)" != 0 ]; then
+    maquina rustdesk
+    mkdir -p "$TMP/sequestro"
+    for c in shasum sha256sum; do
+        printf '#!/usr/bin/env bash\ntouch "%s/sequestrado"\nexit 1\n' "$E" > "$TMP/sequestro/$c"
+        chmod +x "$TMP/sequestro/$c"
+    done
+    CENARIOS=$((CENARIOS + 1))
+    printf '\n== %s\n' "PATH de quem chama com um shasum falso na frente"
+    F5_RAIZ="$R" F5_TTY=/dev/null F5_TTY_SAIDA=/dev/null PATH="$TMP/sequestro:$PATH" \
+        bash "$SCRIPT" "$TMP/dmg/F5AcessoRemoto-1.4.9-arm64.dmg" > "$TMP/saida" 2>&1
+    RC=$?
+    confere '[ ! -e "$E/sequestrado" ]' "o shasum da pasta de quem chamou não rodou"
+    confere '[ "$RC" -ne 0 ] && grep -Eq "é para macOS|rode como administrador" "$TMP/saida"' "(com os comandos de verdade, para no passo 2)"
+fi
 
 printf '\n== Resultado: %d cenário(s), %d falha(s)\n' "$CENARIOS" "$FALHAS"
 [ "$FALHAS" -eq 0 ]

@@ -24,11 +24,20 @@
 # "dnf remove rustdesk"); os caminhos (/root/.config, ~/.config, systemd) são os mesmos. Este
 # script recusa rodar fora de Debian/Ubuntu para não adivinhar.
 #
+# Como roda como root, ele se protege de quem não é root:
+#   - o pacote é copiado para uma pasta só do root antes da conferência, e é essa cópia que se
+#     instala: trocar o arquivo da pasta de download depois não muda nada;
+#   - o PATH é só o das pastas do sistema, não o de quem chamou;
+#   - nas pastas dos usuários (/home), quem copia, renomeia e apaga é o próprio usuário (runuser),
+#     e um caminho com link simbólico fica de fora: o root não segue um link que o usuário apontou.
+#
 # Para os testes (f5/testes/instalar-linux-teste.sh): F5_RAIZ põe todos os caminhos dentro de uma
 # pasta, F5_TTY e F5_TTY_SAIDA trocam o terminal das respostas e das perguntas, F5_ESPERA_SEG
-# muda o tempo de espera.
+# muda o tempo de espera e F5_PATH põe os comandos falsos no PATH.
 set -euo pipefail
 umask 077
+PATH="${F5_PATH:-/usr/sbin:/usr/bin:/sbin:/bin}"
+export PATH
 
 RAIZ="${F5_RAIZ:-}"
 TTY="${F5_TTY:-/dev/tty}"              # de onde vêm as respostas
@@ -87,11 +96,21 @@ pastas_config() {
     if [ -d "$RAIZ/root/.config/$ANTIGO" ]; then
         printf 'root|%s\n' "$RAIZ/root/.config/$ANTIGO"
     fi
-    local h u
+    local h p u
     for h in "$RAIZ"/home/*; do
-        [ -d "$h/.config/$ANTIGO" ] || continue
-        u="$(basename "$h")"
-        printf '%s|%s\n' "$u" "$h/.config/$ANTIGO"
+        p="$h/.config/$ANTIGO"
+        [ -d "$p" ] || continue
+        # Com link simbólico no caminho, o root iria parar onde o usuário apontou.
+        if [ -L "$h" ] || [ -L "$h/.config" ] || [ -L "$p" ]; then
+            printf '   AVISO: %s passa por link simbólico; a configuração desse usuário fica de fora\n' "$p" >&2
+            continue
+        fi
+        u="$(stat -c %U -- "$p")"
+        if [ -z "$u" ] || [ "$u" = root ] || [ "$u" = UNKNOWN ]; then
+            printf '   AVISO: %s não é de um usuário da máquina (%s); fica de fora\n' "$p" "${u:-?}" >&2
+            continue
+        fi
+        printf '%s|%s\n' "$u" "$p"
     done
 }
 
@@ -112,7 +131,13 @@ if [ -z "$SOMAS" ] || [ ! -f "$SOMAS" ]; then
 fi
 esperado="$(awk -v n="$(basename "$PACOTE")" '{ f = $2; sub(/^\*/, "", f); if (f == n) print tolower($1) }' "$SOMAS" | head -n 1)"
 [ -n "$esperado" ] || para "o $(basename "$SOMAS") não tem linha para $(basename "$PACOTE")"
-calculado="$(sha256sum "$PACOTE" | awk '{ print tolower($1) }')"
+# A cópia fica numa pasta só do root dentro do /tmp (que ninguém mais pode renomear); o SHA-256
+# conferido é o dela, e é ela que o apt-get instala no passo 5.
+PRIVADA="$(mktemp -d "/tmp/$NOVO-instalar.XXXXXX")"
+trap 'rm -rf -- "$PRIVADA"' EXIT
+COPIA="$PRIVADA/$(basename "$PACOTE")"
+cp -- "$PACOTE" "$COPIA"
+calculado="$(sha256sum "$COPIA" | awk '{ print tolower($1) }')"
 [ "$calculado" = "$esperado" ] || para "o SHA-256 do pacote não confere com o SHA256SUMS (esperado $esperado, deu $calculado). Baixe de novo do build."
 msg "   ok: $calculado"
 
@@ -132,7 +157,7 @@ case " $OS_ID $OS_LIKE " in
         para "este script é para Debian e Ubuntu. No Fedora: confira o SHA-256 do .rpm, rode 'dnf install ./$NOVO-<versão>.rpm' e veja o f5/INSTALAR.md (o resto do roteiro é o mesmo)." ;;
     *) para "sistema não suportado por este script ($OS_ID). Ele é para Debian e Ubuntu." ;;
 esac
-for c in dpkg-query apt-get systemctl; do
+for c in dpkg-query apt-get systemctl runuser; do
     command -v "$c" >/dev/null || para "falta o comando $c"
 done
 instalado "$NOVO" && para "o $NOVO_NOME já está instalado nesta máquina."
@@ -206,8 +231,8 @@ fi
 
 # ---------------------------------------------------------------------------------------------
 # Daqui para a frente a máquina muda. Tudo que for criado fica anotado para a volta automática.
-CRIADAS=()          # pastas de configuração do F5AcessoRemoto criadas por este script
-MOVIDAS=()          # "backup|original": pastas do F5AcessoRemoto que já existiam e foram para o backup
+CRIADAS=()          # "dono|pasta": pastas de configuração do F5AcessoRemoto criadas por este script
+MOVIDAS=()          # "backup|original": pastas do F5AcessoRemoto do root que já existiam e foram para o backup
 ANTIGO_PARADO=0
 NOVO_INSTALADO=0
 TERMINOU=0
@@ -215,6 +240,7 @@ BACKUP=""
 # shellcheck disable=SC2317 # chamada pelo trap EXIT
 voltar() {
     local rc=$?
+    rm -rf -- "$PRIVADA"
     [ "$TERMINOU" = 1 ] && return 0
     printf '\n== Algo deu errado (saída %s). Voltando ao que era antes.\n' "$rc" >&2
     if [ "$NOVO_INSTALADO" = 1 ]; then
@@ -222,7 +248,12 @@ voltar() {
     fi
     local p
     for p in "${CRIADAS[@]}"; do
-        rm -rf -- "$p" && printf '   apagada: %s\n' "$p" >&2
+        # A pasta de um usuário é apagada por ele mesmo (o caminho é dele).
+        if [ "${p%%|*}" = root ]; then
+            rm -rf -- "${p#*|}"
+        else
+            runuser -u "${p%%|*}" -- rm -rf -- "${p#*|}"
+        fi && printf '   apagada: %s\n' "${p#*|}" >&2
     done
     for p in "${MOVIDAS[@]}"; do
         mv -- "${p%%|*}" "${p#*|}" && printf '   devolvida: %s\n' "${p#*|}" >&2
@@ -253,21 +284,37 @@ if [ "$TEM_ANTIGO" = 1 ]; then
 
     while IFS='|' read -r dono pasta; do
         [ -n "$pasta" ] || continue
-        cp -a "$pasta" "$BACKUP/$dono-$ANTIGO"
+        # O backup é do root e só ele lê (o cp -a copia um link como link, sem segui-lo).
+        cp -a -- "$pasta" "$BACKUP/$dono-$ANTIGO"
         nova="$(dirname "$pasta")/$NOVO"
-        if [ -e "$nova" ]; then
-            mv "$nova" "$BACKUP/$dono-$NOVO-antes"
-            MOVIDAS+=("$BACKUP/$dono-$NOVO-antes|$nova")
-            msg "   AVISO: já havia $nova (guardado no backup)"
+        if [ "$dono" = root ]; then
+            if [ -e "$nova" ]; then
+                mv "$nova" "$BACKUP/$dono-$NOVO-antes"
+                MOVIDAS+=("$BACKUP/$dono-$NOVO-antes|$nova")
+                msg "   AVISO: já havia $nova (guardado no backup)"
+            fi
+            cp -a "$pasta" "$nova"
+            CRIADAS+=("root|$nova")
+            # RustDesk.toml, RustDesk2.toml, RustDesk_local.toml... viram F5AcessoRemoto*.toml.
+            for f in "$nova"/"$ANTIGO_NOME"*; do
+                [ -e "$f" ] || continue
+                mv "$f" "$nova/$NOVO_NOME${f##*/"$ANTIGO_NOME"}"
+            done
+            [ -f "$nova/$NOVO_NOME.toml" ] || para "a configuração do serviço não tem $ANTIGO_NOME.toml (onde fica o ID)"
+        else
+            # Pasta de usuário: quem copia e renomeia é o próprio usuário, então um link que ele
+            # ponha no caminho não leva o root a lugar nenhum. Se a do F5 já existe, fica como está.
+            if [ -e "$nova" ] || [ -L "$nova" ]; then
+                msg "   AVISO: já havia $nova; a configuração de $dono fica como está"
+                continue
+            fi
+            runuser -u "$dono" -- cp -a -- "$pasta" "$nova"
+            CRIADAS+=("$dono|$nova")
+            for f in "$nova"/"$ANTIGO_NOME"*; do
+                [ -e "$f" ] || continue
+                runuser -u "$dono" -- mv -- "$f" "$nova/$NOVO_NOME${f##*/"$ANTIGO_NOME"}"
+            done
         fi
-        cp -a "$pasta" "$nova"
-        CRIADAS+=("$nova")
-        # RustDesk.toml, RustDesk2.toml, RustDesk_local.toml... viram F5AcessoRemoto*.toml.
-        for f in "$nova"/"$ANTIGO_NOME"*; do
-            [ -e "$f" ] || continue
-            mv "$f" "$nova/$NOVO_NOME${f##*/"$ANTIGO_NOME"}"
-        done
-        [ -f "$nova/$NOVO_NOME.toml" ] || [ "$dono" != "root" ] || para "a configuração do serviço não tem $ANTIGO_NOME.toml (onde fica o ID)"
         msg "   configuração de $dono: $pasta -> $nova"
     done < <(pastas_config)
     chmod -R go-rwx "$BACKUP"
@@ -275,7 +322,9 @@ if [ "$TEM_ANTIGO" = 1 ]; then
 fi
 
 passo "5. Instalação do pacote"
-DEBIAN_FRONTEND=noninteractive apt-get install -y "$(cd "$(dirname "$PACOTE")" && pwd)/$(basename "$PACOTE")"
+# A cópia conferida no passo 1 (o apt-get pode avisar que baixa "unsandboxed as root": é o normal
+# para um arquivo numa pasta só do root).
+DEBIAN_FRONTEND=noninteractive apt-get install -y "$COPIA"
 NOVO_INSTALADO=1
 for _ in $(seq 1 "$ESPERA"); do
     systemctl is-active --quiet "$NOVO" && break
