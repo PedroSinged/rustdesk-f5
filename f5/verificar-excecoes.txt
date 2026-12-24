@@ -1,0 +1,55 @@
+# Exceções da regra 2 do f5/verificar.sh: textos com "RustDesk" ou "rustdesk.com" que ficam no
+# programa de propósito. Uma por linha:  arquivo | trecho exato da linha | motivo
+# - O trecho tem que estar inteiro na linha do arquivo (depois do f5/marca.sh).
+# - Exceção que não acha mais nada é FALHA: ao subir de versão, revise esta lista.
+# - Comentários, linhas de log e de teste já ficam de fora sozinhos; o esquema rustdesk:// e os
+#   nomes em minúsculas (rustdesk.exe, librustdesk) não entram na busca.
+
+# --- Crédito ao projeto original (AGPL-3.0) ---
+flutter/lib/common.dart | launchUrl(Uri.parse('https://rustdesk.com')); | crédito: o "Powered by RustDesk" (loadPowered) leva ao site do RustDesk
+flutter/lib/desktop/pages/desktop_setting_page.dart | 'Versão da F5 Soluções em TI, baseada no RustDesk (AGPL-3.0): ' | crédito: a linha da F5 no Sobre, com o link do código-fonte
+
+# --- Documentação técnica do RustDesk (o F5 usa o mesmo motor; a F5 não tem página equivalente) ---
+flutter/lib/desktop/pages/desktop_home_page.dart | 'https://rustdesk.com/docs/en/client/linux/#permissions-issue' | documentação: ajuda do aviso de permissão no Linux
+flutter/lib/desktop/pages/desktop_home_page.dart | link: 'https://rustdesk.com/docs/en/client/linux/#x11-required' | documentação: ajuda do aviso "precisa de X11" no Linux
+flutter/lib/desktop/pages/desktop_home_page.dart | link: 'https://rustdesk.com/docs/en/client/linux/#login-screen' | documentação: ajuda do aviso da tela de login no Linux
+src/client.rs | pub const SCRAP_X11_REF_URL: &str = "https://rustdesk.com/docs/en/manual/linux/#x11-required"; | documentação: ajuda do erro "precisa de X11" no Linux
+src/client.rs | link: "https://rustdesk.com/docs/en/manual/linux/#login-screen", | documentação: ajuda do erro "tela de login com Wayland" no Linux
+
+# --- Não aparece no F5 ---
+flutter/lib/desktop/pages/connection_page.dart | const url = "https://rustdesk.com/pricing"; | inalcançável: só o aviso de servidor público abre, e ele nunca aparece (using_public_server é falso; regra 2 confere)
+flutter/lib/desktop/widgets/tabbar_widget.dart | "RustDesk", | inalcançável: só aparece com showTitle: true, que nenhuma tela usa (regra 2 confere)
+flutter/lib/desktop/pages/desktop_setting_page.dart | _Card(title: translate('About RustDesk') | chave de tradução: o lang.rs mostra "Sobre o F5AcessoRemoto"
+flutter/windows/runner/main.cpp | std::wstring app_name = L"RustDesk"; | valor inicial: trocado logo abaixo pelo nome que o programa devolve (get_rustdesk_app_name)
+src/whiteboard/linux.rs | .with_title("RustDesk whiteboard") | título de janela transparente, sem borda e fora da barra de tarefas (não aparece)
+src/whiteboard/macos.rs | .with_title("RustDesk whiteboard") | título de janela transparente, sem borda e fora da barra de tarefas (não aparece)
+src/whiteboard/windows.rs | .with_title("RustDesk whiteboard") | título de janela transparente, sem borda e fora da barra de tarefas (não aparece)
+src/plugin/callback_ext.rs | please contact the RustDesk team for support. | não entra no build: a feature plugin_framework não é ligada pelos workflows da F5
+src/plugin/manager.rs | crate::platform::elevate(args, "RustDesk wants to install then plugin") | não entra no build: a feature plugin_framework não é ligada pelos workflows da F5
+src/plugin/manager.rs | "RustDesk wants to uninstall the plugin", | não entra no build: a feature plugin_framework não é ligada pelos workflows da F5
+src/plugin/mod.rs | .join("RustDesk") | não entra no build: a feature plugin_framework não é ligada pelos workflows da F5
+src/platform/macos.rs | let mount_point = "/Volumes/RustDeskUpdate"; | atualização desligada (regra 3): o código que monta este volume não roda
+
+# --- Nomes internos e comparações (o usuário não vê) ---
+src/common.rs | hbb_common::config::APP_NAME.read().unwrap().eq("RustDesk") | comparação: is_rustdesk() pergunta se o programa é o RustDesk oficial
+src/common.rs | get_app_name() != "RustDesk" | comparação: is_custom_client() (no F5 é verdadeiro)
+src/common.rs | url.contains("rustdesk.com/") || url.ends_with("rustdesk.com") | comparação: is_public() reconhece o servidor público do RustDesk
+src/common.rs | "https://admin.rustdesk.com/api/login", | teste automático do RustDesk (mod tests)
+src/common.rs | "https://admin.rustdesk.com" | teste automático do RustDesk (mod tests)
+src/lang.rs | if s.contains("RustDesk") | o próprio mecanismo que troca RustDesk pelo nome do programa nas traduções
+src/lang.rs | if !app_name.contains("RustDesk") { | o próprio mecanismo que troca RustDesk pelo nome do programa nas traduções
+src/lang.rs | s = s.replace("RustDesk", &app_name); | o próprio mecanismo que troca RustDesk pelo nome do programa nas traduções
+src/platform/macos.rs | s = s.replace("RustDesk", &crate::get_app_name()); | o mesmo mecanismo no macOS: troca RustDesk pelo nome do programa
+src/ipc/auth.rs | r"\\?\C:\Program Files\RustDesk\RustDesk.exe" | teste automático do RustDesk (mod tests)
+src/ipc/auth.rs | Some(std::ffi::OsStr::new("RustDesk")), | teste automático do RustDesk (mod tests)
+src/platform/windows.rs | .join("RustDesk") | nome interno de pasta de trabalho do cliente personalizado
+src/platform/windows.rs | .join("RustDeskCustomClientStaging") | nome interno de pasta de trabalho do cliente personalizado
+src/privacy_mode/win_topmost_window.rs | PRIVACY_WINDOW_CLASS: &'static str = "RustDeskPrivacyWindowClass"; | nome interno de classe de janela do modo privacidade (o programa e a DLL dele combinam por ele)
+src/privacy_mode/win_topmost_window.rs | PRIVACY_WINDOW_NAME: &'static str = "RustDeskPrivacyWindow"; | nome interno de janela do modo privacidade (o programa e a DLL dele combinam por ele)
+src/server/connection.rs | format!("RustDesk://FsJob//Printer/{}", get_time()) | identificador interno do trabalho de impressão remota
+src/server/dbus.rs | write!(f, "RustDesk DBus Error: {}", self.0) | mensagem de erro interna (vai para o log)
+src/server/uinput.rs | .name("RustDesk UInput Keyboard") | nome do teclado virtual do Linux (Wayland); só aparece em ferramentas de sistema
+src/virtual_display_manager.rs | "RustDeskIddDriver Device\0" | nome do driver de tela virtual (vem do driver; trocar o nome quebraria a detecção)
+flutter/macos/Runner/Base.lproj/MainMenu.xib | customClass="AppDelegate" customModule="RustDesk" | nome do módulo Swift do projeto (interno)
+flutter/macos/Runner/Base.lproj/MainMenu.xib | customClass="MainFlutterWindow" customModule="RustDesk" | nome do módulo Swift do projeto (interno)
+flutter/macos/Runner/MainFlutterWindow.swift | registrar(forPlugin: "RustDeskPlugin") | nome interno do canal do plugin nativo

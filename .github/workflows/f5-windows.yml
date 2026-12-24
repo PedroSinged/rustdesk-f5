@@ -1,0 +1,304 @@
+# F5: cliente F5AcessoRemoto para Windows x64 (alvo principal).
+# Derivado do job "build-for-windows-flutter" da .github/workflows/flutter-build.yml da tag 1.4.9:
+# mesmas versões (Rust, Flutter, LLVM, vcpkg) e mesmas actions fixadas por commit. Diferenças:
+# - roda o f5/marca.sh antes do build;
+# - subosito/flutter-action v2.24.0 no lugar da v2.12.0 (ver "Install flutter"), com conferência
+#   do Flutter instalado e do motor do RustDesk no lugar;
+# - só x86_64 (sem arm64), sem assinatura e sem publicar release: o resultado sai como artefato
+#   desta execução, com o instalador .exe, o .msi e o SHA256SUMS.
+# Disparo: só manual, pela aba Actions (Run workflow).
+name: F5 - Windows x64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SCITER_RUST_VERSION: "1.75" # https://github.com/rustdesk/rustdesk/discussions/7503
+  LLVM_VERSION: "15.0.6"
+  FLUTTER_VERSION: "3.24.5"
+  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+  # vcpkg version: 2025.08.27 (o mesmo commit da flutter-build.yml da tag)
+  VCPKG_COMMIT_ID: "120deac3062162151622ca4860575a33844ba10b"
+  VERSION: "1.4.9"
+  F5_NOME: "F5AcessoRemoto"
+
+jobs:
+  generate-bridge:
+    uses: ./.github/workflows/f5-bridge.yml
+
+  build-RustDeskTempTopMostWindow:
+    uses: ./.github/workflows/f5-topmost-window.yml
+    with:
+      upload-artifact: true
+      target: windows-2022
+      configuration: Release
+      platform: x64
+      target_version: Windows10
+
+  build-for-windows-flutter:
+    name: x86_64-pc-windows-msvc
+    needs: [build-RustDeskTempTopMostWindow, generate-bridge]
+    runs-on: windows-2022
+    steps:
+      - name: Export GitHub Actions cache environment variables
+        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Checkout source code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          submodules: recursive
+          # F5: o token do checkout não fica no .git/config: nenhum passo depois dele precisa.
+          persist-credentials: false
+
+      - name: Aplicar a marca F5 (f5/marca.sh)
+        shell: bash
+        run: bash f5/marca.sh
+
+      - name: Restore bridge files
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge-artifact
+          path: ./
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
+        with:
+          version: ${{ env.LLVM_VERSION }}
+
+      # F5: a flutter-build.yml da tag usa a v2.12.0 (por causa da issue #277 da action, resolvida
+      # na v2.14.0). A v2.12.0 extrai o Flutter com o unzip do Git Bash, que as imagens do GitHub
+      # deixaram de trazer (actions/runner-images#15504): sem ele, ela termina "verde" sem instalar
+      # nada. A v2.24.0 usa o tar.exe do Windows quando não há unzip (PR #409) e para em qualquer
+      # erro (set -euo pipefail). Ela instala em ...\stable-<versão>-x64\flutter\ (uma pasta a
+      # mais que a v2.12.0) e define FLUTTER_ROOT com esse caminho.
+      - name: Install flutter
+        id: flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
+        with:
+          channel: "stable"
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Conferir o Flutter instalado
+        shell: pwsh
+        run: |
+          if (-not $env:FLUTTER_ROOT) { throw "FLUTTER_ROOT vazio: a subosito/flutter-action não instalou o Flutter." }
+          $raiz = [IO.Path]::GetFullPath($env:FLUTTER_ROOT)
+          $bat = Join-Path $raiz 'bin\flutter.bat'
+          if (-not (Test-Path -LiteralPath $bat -PathType Leaf)) { throw "Não achei $bat (FLUTTER_ROOT = $env:FLUTTER_ROOT): o Flutter não foi extraído." }
+          $cmd = Get-Command flutter -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $cmd) { throw "O comando flutter não está no PATH." }
+          $fonte = [IO.Path]::GetFullPath($cmd.Source)
+          if (-not $fonte.StartsWith($raiz + '\', [StringComparison]::OrdinalIgnoreCase)) { throw "O flutter do PATH ($fonte) não é o do FLUTTER_ROOT ($raiz)." }
+          $saida = & $bat --version --machine | Out-String
+          if ($LASTEXITCODE -ne 0) { Write-Output $saida; throw "flutter --version falhou (saída $LASTEXITCODE)." }
+          if ($saida -notmatch '"frameworkVersion"\s*:\s*"([^"]+)"') { Write-Output $saida; throw "Não consegui ler a versão do Flutter na saída acima." }
+          if ($Matches[1] -ne $env:FLUTTER_VERSION) { throw "Flutter instalado: $($Matches[1]). O build pede $env:FLUTTER_VERSION." }
+          Write-Output "Flutter $($Matches[1]) em $raiz"
+
+      # https://github.com/flutter/flutter/issues/155685
+      # F5: o destino sai do FLUTTER_ROOT (o caminho fixo da flutter-build.yml é o da v2.12.0), e
+      # cada arquivo do motor do RustDesk é conferido no destino pelo SHA-256.
+      - name: Replace engine with rustdesk custom flutter engine
+        shell: pwsh
+        run: |
+          flutter doctor -v
+          flutter precache --windows
+          if ($LASTEXITCODE -ne 0) { throw "flutter precache --windows falhou (saída $LASTEXITCODE)." }
+          $destino = Join-Path ([IO.Path]::GetFullPath($env:FLUTTER_ROOT)) 'bin\cache\artifacts\engine\windows-x64-release'
+          if (-not (Test-Path -LiteralPath $destino -PathType Container)) { throw "Não achei ${destino}: o precache não baixou o motor do Windows." }
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          # F5: o release "main" do rustdesk/engine pode ser trocado a qualquer hora, então o zip é
+          # conferido pelo SHA-256. Este é o do build #2: em 24/12/2026, o flutter_windows.dll dele
+          # tem o mesmo md5 do que está dentro do pacote do build #2. Se mudar, o build para: confira
+          # o zip novo antes de trocar o valor.
+          $f5ShaMotor = 'EC8CABF36EE4FF24C8D98DE25B00E70781EB03876265AEE84D0FE554A110036E'
+          $shaMotor = (Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash
+          Write-Output "SHA-256 do windows-x64-release.zip do RustDesk: $shaMotor"
+          if ($shaMotor -ne $f5ShaMotor) { throw "O windows-x64-release.zip do RustDesk mudou (SHA-256 $shaMotor; esperado $f5ShaMotor)." }
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+          $origem = (Resolve-Path windows-x64-release).Path
+          $esperado = @(Get-ChildItem -LiteralPath $origem -Recurse -File | ForEach-Object {
+            [pscustomobject]@{ Rel = $_.FullName.Substring($origem.Length + 1); Hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
+          })
+          if ($esperado.Rel -notcontains 'flutter_windows.dll') { throw "O zip do motor do RustDesk não tem flutter_windows.dll na raiz: o formato mudou." }
+          Move-Item -Force -Path (Join-Path $origem '*') -Destination $destino
+          foreach ($e in $esperado) {
+            $alvo = Join-Path $destino $e.Rel
+            if (-not (Test-Path -LiteralPath $alvo -PathType Leaf)) { throw "Depois da troca, falta $alvo." }
+            $h = (Get-FileHash -LiteralPath $alvo -Algorithm SHA256).Hash
+            if ($h -ne $e.Hash) { throw "Depois da troca, $alvo não é o do RustDesk (SHA-256 $h; esperado $($e.Hash))." }
+          }
+          Write-Output "Motor do RustDesk no lugar: $($esperado.Count) arquivo(s) conferido(s) pelo SHA-256 em $destino"
+          $esperado | Where-Object { $_.Rel -eq 'flutter_windows.dll' } | ForEach-Object { Write-Output "flutter_windows.dll: $($_.Hash)" }
+
+      - name: Patch flutter
+        shell: bash
+        run: |
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
+          cd $(dirname $(dirname $(which flutter)))
+          [[ "3.24.5" == ${{env.FLUTTER_VERSION}} ]] && git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.SCITER_RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+          components: "rustfmt"
+
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          prefix-key: windows-2022
+
+      - name: Setup vcpkg with Github Actions binary cache
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      - name: Install vcpkg dependencies
+        env:
+          VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+        run: |
+          if ! $VCPKG_ROOT/vcpkg \
+            install \
+            --triplet x64-windows-static \
+            --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" | while read -r _1; do
+              echo "$_1:"
+              echo "======"
+              cat "$_1"
+              echo "======"
+              echo ""
+            done
+            exit 1
+          fi
+          head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-x64-windows-static-rel-out.log" || true
+        shell: bash
+
+      # F5: o token do cache do Actions (exportado no começo do job) só serve para o vcpkg, acima.
+      # Daqui em diante o build roda código de terceiros (build.rs dos crates, pacotes do Flutter):
+      # sem o token no ambiente, nenhum deles grava no cache que os próximos builds vão ler. As
+      # actions em JavaScript (cache, upload) continuam recebendo o token do próprio runner; o
+      # f5-verificar.yml (job token-do-cache) prova isso a cada push.
+      - name: Tirar o token do cache do ambiente (F5)
+        shell: bash
+        run: |
+          echo "ACTIONS_RUNTIME_TOKEN=" >> "$GITHUB_ENV"
+          echo "ACTIONS_CACHE_URL=" >> "$GITHUB_ENV"
+
+      - name: Build rustdesk
+        run: |
+          # Windows: build RustDesk (o executável já sai como F5AcessoRemoto.exe, pelo f5/marca.sh)
+          python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          mv ./flutter/build/windows/x64/runner/Release ./rustdesk
+          if (-not (Test-Path "./rustdesk/${{ env.F5_NOME }}.exe")) { throw "não achei rustdesk/${{ env.F5_NOME }}.exe: a marca foi aplicada?" }
+
+          # Download usbmmidd_v2.zip and extract it to ./rustdesk
+          Invoke-WebRequest -Uri https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
+          # F5: conferido pelo SHA-256 (o do build #2: em 24/12/2026, os arquivos que entram no pacote
+          # têm o mesmo md5 dos do pacote do build #2). Se mudar, o build para.
+          $f5ShaIdd = '629B51E9944762BAE73948171C65D09A79595CF4C771A82EBC003FBBA5B24F51'
+          $shaIdd = (Get-FileHash usbmmidd_v2.zip -Algorithm SHA256).Hash
+          if ($shaIdd -ne $f5ShaIdd) { throw "O usbmmidd_v2.zip mudou (SHA-256 $shaIdd; esperado $f5ShaIdd)." }
+          Expand-Archive usbmmidd_v2.zip -DestinationPath .
+          Remove-Item -Path usbmmidd_v2\Win32 -Recurse
+          Remove-Item -Path "usbmmidd_v2\deviceinstaller64.exe", "usbmmidd_v2\deviceinstaller.exe", "usbmmidd_v2\usbmmidd.bat"
+          mv -Force .\usbmmidd_v2 ./rustdesk
+
+          # Download printer driver files and extract them to ./rustdesk
+          # F5: os dois zips são conferidos pelo SHA-256 fixado aqui (os do build #2: em 24/12/2026, os
+          # arquivos que entram no pacote têm o mesmo md5 dos do pacote do build #2). O sha256sums do
+          # RustDesk vem do mesmo lugar que os zips e, sozinho, não prova nada. Se o driver não entrar
+          # no pacote (download falhou ou o SHA-256 mudou), o build para, no fim deste bloco.
+          $f5ShaDriver = 'C4CF4D3B48C4D9079B243EDC43BB1DB03B076282BC259C9F49883E9DB20FA8B5'
+          $f5ShaAdapter = 'E90E5D52C8807B4C6293C78A52479338715E0BF396B1B34802777B8C452E6781'
+          try {
+            Invoke-WebRequest -Uri https://github.com/rustdesk/hbb_common/releases/download/driver/rustdesk_printer_driver_v4-1.4.zip -OutFile rustdesk_printer_driver_v4-1.4.zip
+            Invoke-WebRequest -Uri https://github.com/rustdesk/hbb_common/releases/download/driver/printer_driver_adapter.zip -OutFile printer_driver_adapter.zip
+            Invoke-WebRequest -Uri https://github.com/rustdesk/hbb_common/releases/download/driver/sha256sums -OutFile sha256sums
+
+            # Check and move the files
+            $checksum_driver = (Select-String -Path .\sha256sums -Pattern '^([a-fA-F0-9]{64}) \*rustdesk_printer_driver_v4-1.4\.zip$').Matches.Groups[1].Value
+            $downloadsum_driver = Get-FileHash -Path rustdesk_printer_driver_v4-1.4.zip -Algorithm SHA256
+            $checksum_adapter = (Select-String -Path .\sha256sums -Pattern '^([a-fA-F0-9]{64}) \*printer_driver_adapter\.zip$').Matches.Groups[1].Value
+            $downloadsum_adapter = Get-FileHash -Path printer_driver_adapter.zip -Algorithm SHA256
+            if ($downloadsum_driver.Hash -ne $f5ShaDriver -or $downloadsum_adapter.Hash -ne $f5ShaAdapter) {
+                Write-Output "F5: o SHA-256 do driver de impressora mudou: driver $($downloadsum_driver.Hash) (esperado $f5ShaDriver), adaptador $($downloadsum_adapter.Hash) (esperado $f5ShaAdapter)."
+            } elseif ($checksum_driver -eq $downloadsum_driver.Hash -and $checksum_adapter -eq $downloadsum_adapter.Hash) {
+                Write-Output "rustdesk_printer_driver_v4-1.4, checksums match, extract the file."
+                Expand-Archive rustdesk_printer_driver_v4-1.4.zip -DestinationPath .
+                mkdir ./rustdesk/drivers
+                mv -Force .\rustdesk_printer_driver_v4-1.4 ./rustdesk/drivers/RustDeskPrinterDriver
+                Expand-Archive printer_driver_adapter.zip -DestinationPath .
+                mv -Force .\printer_driver_adapter.dll ./rustdesk
+            } elseif ($checksum_driver -ne $downloadsum_driver.Hash) {
+                Write-Output "rustdesk_printer_driver_v4-1.4, checksums do not match, ignore the file."
+            } else {
+                Write-Output "printer_driver_adapter.dll, checksums do not match, ignore the file."
+            }
+          } catch {
+              Write-Host "Ingore the printer driver error."
+          }
+          if (-not (Test-Path ./rustdesk/printer_driver_adapter.dll) -or -not (Test-Path ./rustdesk/drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf)) {
+            throw "F5: o driver de impressora não entrou no pacote (veja as mensagens acima). O build #2 tinha."
+          }
+
+      - name: Download RustDeskTempTopMostWindow artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: topmostwindow-artifacts-x64
+          path: "./rustdesk"
+
+      - name: Build self-extracted executable
+        shell: bash
+        run: |
+          sed -i '/dpiAware/d' res/manifest.xml
+          pushd ./libs/portable
+          pip3 install -r requirements.txt
+          python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/${{ env.F5_NOME }}.exe
+          popd
+          mkdir -p ./SignOutput
+          mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/${{ env.F5_NOME }}-${{ env.VERSION }}-x86_64.exe
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
+
+      - name: Build msi
+        # res/msi/preprocess.py usa o nome e o fabricante da F5 (padrões trocados pelo f5/marca.sh).
+        run: |
+          pushd ./res/msi
+          python preprocess.py --arp -d ../../rustdesk
+          nuget restore msi.sln
+          msbuild msi.sln -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
+          $msi = Get-ChildItem ./Package/bin/*/Release/en-us/Package.msi | Select-Object -First 1
+          mv $msi.FullName ../../SignOutput/${{ env.F5_NOME }}-${{ env.VERSION }}-x86_64.msi
+
+      # AGPL-3.0: o LEIA-ME (gerado pelo f5/marca.sh) diz o commit e o link do código-fonte deste build.
+      - name: SHA256SUMS
+        shell: bash
+        run: |
+          cp "LEIA-ME-${{ env.F5_NOME }}.txt" SignOutput/
+          cd SignOutput
+          sha256sum ${{ env.F5_NOME }}-* > SHA256SUMS
+          echo "SHA-256 dos arquivos deste build:"
+          cat SHA256SUMS
+
+      - name: Upload F5AcessoRemoto (Windows x64)
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ${{ env.F5_NOME }}-${{ env.VERSION }}-windows-x86_64
+          path: |
+            SignOutput/${{ env.F5_NOME }}-${{ env.VERSION }}-x86_64.exe
+            SignOutput/${{ env.F5_NOME }}-${{ env.VERSION }}-x86_64.msi
+            SignOutput/SHA256SUMS
+            SignOutput/LEIA-ME-${{ env.F5_NOME }}.txt
+          if-no-files-found: error

@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+# f5/testes/mutacoes.sh: prova que o f5/verificar.sh pega erro.
+#
+# Para cada regra, planta um defeito numa cópia descartável (um worktree temporário, criado a
+# partir do commit atual), roda o verificar.sh nela e confere que ele FALHA na regra certa.
+# Não mexe na pasta de onde foi chamado: rode num commit já fechado.
+#     bash f5/testes/mutacoes.sh            (todas)
+#     bash f5/testes/mutacoes.sh m3_ m4_    (só as que começam com esses nomes)
+# As que dependem de uma ferramenta que falta (dart, shellcheck, PowerShell, rustfmt, python3)
+# saem como "não testada aqui"; com F5_EXIGIR_TUDO=1 (o workflow usa assim) elas são obrigatórias.
+# shellcheck disable=SC2016 # nas mutações, os $ são do perl ou do texto plantado, não do bash
+set -uo pipefail
+
+RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BASE="$(git -C "$RAIZ" rev-parse HEAD)"
+EXIGIR="${F5_EXIGIR_TUDO:-0}"
+FILTROS=("$@")
+
+TMP="$(mktemp -d)"
+COPIA="$TMP/copia"
+limpar() {
+    git -C "$RAIZ/libs/hbb_common" worktree remove --force "$COPIA/libs/hbb_common" >/dev/null 2>&1 || true
+    git -C "$RAIZ/libs/hbb_common" worktree prune >/dev/null 2>&1 || true
+    git -C "$RAIZ" worktree remove --force "$COPIA" >/dev/null 2>&1 || true
+    git -C "$RAIZ" worktree prune >/dev/null 2>&1 || true
+    rm -rf "$TMP"
+}
+trap limpar EXIT
+
+echo "Mutações sobre $(git -C "$RAIZ" rev-parse --short HEAD), numa cópia em $COPIA"
+git -C "$RAIZ" worktree add -q --detach "$COPIA" "$BASE" || exit 2
+# O submódulo da cópia é um worktree do próprio repositório do submódulo, no commit que o
+# repositório principal registra. Assim não precisa de rede nem de histórico completo (o checkout
+# do GitHub Actions é raso, e o "submodule update --reference" recusa repositório raso).
+SUB_COMMIT="$(git -C "$RAIZ" rev-parse "$BASE:libs/hbb_common")" || exit 2
+rmdir "$COPIA/libs/hbb_common" 2>/dev/null || true
+git -C "$RAIZ/libs/hbb_common" worktree add -q --detach "$COPIA/libs/hbb_common" "$SUB_COMMIT" || exit 2
+
+# Ferramentas (as mesmas que o verificar.sh procura).
+tem_ferramenta() {
+    case "$1" in
+        "") return 0 ;;
+        dart) [ -n "${F5_DART:-}" ] || command -v dart >/dev/null 2>&1 ;;
+        shellcheck) [ -n "${F5_SHELLCHECK:-}" ] || command -v shellcheck >/dev/null 2>&1 ;;
+        powershell) command -v pwsh >/dev/null 2>&1 || command -v powershell.exe >/dev/null 2>&1 ;;
+        rustfmt) command -v rustfmt >/dev/null 2>&1 ;;
+        python3) command -v python3 >/dev/null 2>&1 && python3 -c 'import sys' >/dev/null 2>&1 ;;
+    esac
+}
+
+repor() {
+    git -C "$COPIA" checkout -q -f --detach "$BASE"
+    git -C "$COPIA" clean -q -fdx -e libs/hbb_common
+    git -C "$COPIA/libs/hbb_common" checkout -q -f -- .
+    git -C "$COPIA/libs/hbb_common" clean -q -fdx
+}
+# Mutação no código do RustDesk ou nos workflows: vira um commit local da cópia (nunca enviado),
+# para a cópia continuar "limpa" e a falha aparecer na regra certa.
+fechar() {
+    git add -A . && git -c user.name=mutacao -c user.email=mutacao@example.invalid commit -q -m "mutação"
+}
+# perl -i com conferência: a substituição tem que acontecer, senão a mutação é inválida.
+trocar_em() { # arquivo, código perl (s/.../.../)
+    F5_COD="$2" perl -0777 -i -pe 'my $n = eval $ENV{F5_COD}; die "não plantou\n" unless $n;' -- "$1"
+}
+
+# ---------------------------------------------------------------------------------------------
+# As mutações. Cada função roda dentro da cópia.
+m1_alvo_sumiu() { trocar_em flutter/windows/CMakeLists.txt 's/set\(BINARY_NAME "rustdesk"\)/set(BINARY_NAME "rustdesk2")/' && fechar; }
+m1_nao_idempotente() { printf '\necho "# $(date +%%s%%N)" >> "res/$NOME_MIN.service"\n' >> f5/marca.sh; }
+m1_ja_aplicada() { bash f5/marca.sh > /dev/null; }
+m2_traducao() { trocar_em src/lang/ptbr.rs 's/^(\s*\("Website", "Website"\),)/$1\n        ("f5_mutacao", "veja https:\/\/rustdesk.com\/x"),/m' && fechar; }
+m2_texto_dart() { printf "\nfinal kF5Mutacao = 'Baixe o RustDesk';\n" >> flutter/lib/desktop/pages/desktop_home_page.dart && fechar; }
+m2_pacote() { trocar_em f5/marca.sh 's/(VALUE \\"ProductName\\", \\")\$NOME(\\")/$1RustDesk$2/'; }
+m2_excecao_sem_uso() { echo "src/common.rs | um texto que não existe em lugar nenhum | mutação" >> f5/verificar-excecoes.txt; }
+m3_servidor() { trocar_em f5/marca.sh 's/^SERVIDOR="remoto\.f5solucoesemti\.com"/SERVIDOR="remoto.example.invalid"/m'; }
+m3_chave() { trocar_em f5/marca.sh 's/^CHAVE_PUBLICA="[^"]*"/CHAVE_PUBLICA="QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWY="/m'; }
+m3_api() { trocar_em f5/marca.sh 's/^API="https:\/\/remoto\.f5solucoesemti\.com"/API="https:\/\/api.example.invalid"/m'; }
+m3_atualizacao() { trocar_em f5/marca.sh 's/(pelo RustDesk oficial\)\.\n)    return;\x27/$1    let _ = 0;\x27/'; }
+m3_relay() { trocar_em src/rendezvous_mediator.rs 's/relay_server = provided_by_rendezvous_server;/relay_server = "relay.example.invalid:21117".to_owned();/' && fechar; }
+m4_dart_ponto() { trocar_em f5/marca.sh 's/    if \(f5IsUriLink\(url\) &&/    if (url.startsWith(bind.mainUriPrefixSync()) &&/'; }
+m4_rust_ponto() { trocar_em f5/marca.sh 's/crate::common::f5_is_uni_link\(&args\[0\]\)/args[0].starts_with(&crate::get_uri_prefix())/'; }
+m4_toma_link() { trocar_em f5/marca.sh 's/if f5_link_rustdesk_e_nosso\(\) == Some\(false\) \{/if false {/'; }
+m4_apaga_link() { trocar_em f5/marca.sh 's/if f5_link_rustdesk_e_nosso\(\) != Some\(true\) \{/if f5_link_rustdesk_e_nosso() == Some(false) {/'; }
+m4_msi() { trocar_em f5/marca.sh 's/ Permanent="yes" Condition="NOT F5_LINK_RUSTDESK OR F5_LINK_RUSTDESK ~&gt;&lt; &quot;\\\$\(var\.Product\)\.exe&quot;"//'; }
+m4_link_servidor() { trocar_em f5/marca.sh 's/  if \(id != null && \(id\.contains/  if (false && (id.contains/'; }
+m4_link_admin() { trocar_em f5/marca.sh 's/\n        f5TerminalAdmin = true;\n/\n        setEnvTerminalAdmin();\n        f5TerminalAdmin = true;\n/'; }
+m4_config_por_link() {
+    trocar_em flutter/lib/common.dart 's/(\} else if \(uri\.authority == "config"\) \{\s*)if \(isAndroid \|\| isIOS\) \{/$1if (true) {/' \
+        && trocar_em flutter/lib/common.dart 's/if \(!allowDeepLinkServerSettings\) \{/if (false) {/' && fechar
+}
+m5_bash() { printf 'if [ x\n' > f5/quebrado.sh; }
+m5_shellcheck() { printf '#!/usr/bin/env bash\nrm -rf $1/tmp\n' > f5/aviso.sh; }
+m5_ps1() { printf '\nif ($x {\n' >> f5/trocar-para-f5.ps1; }
+m5_dart() { trocar_em f5/marca.sh 's/^              if \(false\)$/              if (false/m'; }
+m5_rust() { trocar_em f5/marca.sh 's/(o público do RustDesk\.\n    false\n)\}/$1}}/'; }
+# Os dados plantados abaixo são montados na hora, para o texto deste script não ser ele mesmo um
+# IP, um token ou um caminho de usuário (a regra 6 olha este arquivo também).
+m6_ip() { echo "servidor interno: 10.20.30.$((40))" > f5/notas.txt; }
+m6_token() { echo "token: ghp_$(printf 'A%.0s' $(seq 36))" > f5/notas.txt; }
+m6_caminho() { printf 'backup em C:\\%s\\fulano\\Desktop\n' Users > f5/notas.txt; }
+m6_arquivo() { echo "X=1" > f5/servidor.env; }
+m6_workflow() { trocar_em .github/workflows/f5-windows.yml 's/^  contents: read(\r?)$/  contents: write$1/m' && fechar; }
+m6_action() { trocar_em .github/workflows/f5-bridge.yml 's/actions\/checkout@[0-9a-f]{40}/actions\/checkout\@v4/' && fechar; }
+m6_credencial() { trocar_em .github/workflows/f5-windows.yml 's/\n          persist-credentials: false\r?\n/\n/' && fechar; }
+m6_token_cache() { trocar_em .github/workflows/f5-linux.yml 's/- name: Tirar o token do cache do ambiente \(F5\)/- name: Mostrar o ambiente/' && fechar; }
+m6_download() { trocar_em .github/workflows/f5-windows.yml 's/if \(\$shaIdd -ne \$f5ShaIdd\)/if (\$shaIdd -ne \$shaIdd)/' && fechar; }
+m6_pip_git() { trocar_em .github/workflows/f5-linux.yml 's/appimage-builder\.git\@[0-9a-f]{40}/appimage-builder.git/' && fechar; }
+m7_sobre_ramo() { trocar_em f5/marca.sh 's{^FONTE_COMMIT_URL="\$FONTE_URL/tree/\$COMMIT"$}{FONTE_COMMIT_URL="\$FONTE_URL"}m'; }
+m7_leiame_fora() { trocar_em .github/workflows/f5-windows.yml 's/\n            SignOutput\/LEIA-ME-[^\n]*//' && fechar; }
+
+#            nome                 regra  ferramenta  o que planta
+MUTACOES=(
+    "m1_alvo_sumiu|1||um trecho que o marca.sh troca some do código"
+    "m1_nao_idempotente|1||o marca.sh muda um arquivo toda vez que roda"
+    "m1_ja_aplicada|1||a cópia já estava com a marca (não está limpa)"
+    "m2_traducao|2||uma tradução com link do rustdesk.com"
+    "m2_texto_dart|2||um texto \"RustDesk\" novo na interface"
+    "m2_pacote|2||o ProductName do .exe continua RustDesk"
+    "m2_excecao_sem_uso|2||uma exceção que não acha nada"
+    "m3_servidor|3||o marca.sh põe outro servidor"
+    "m3_chave|3||o marca.sh põe outra chave pública"
+    "m3_api|3||o marca.sh põe outra API"
+    "m3_atualizacao|3||o atualizador automático volta a rodar"
+    "m3_relay|3||um relay fixo no código"
+    "m4_dart_ponto|4||o model.dart volta a aceitar só o esquema próprio"
+    "m4_rust_ponto|4||o core_main.rs volta a aceitar só o esquema próprio"
+    "m4_toma_link|4||o instalador registra o rustdesk:// mesmo sendo de outro programa"
+    "m4_apaga_link|4||a desinstalação apaga o rustdesk:// sem ser nosso"
+    "m4_msi|4||o MSI registra o rustdesk:// sem condição"
+    "m4_link_servidor|4||um link com <ID>@<outro servidor> volta a abrir"
+    "m4_link_admin|4|dart|um link recusado deixa o terminal admin ligado"
+    "m4_config_por_link|4|dart|um link config/ troca o servidor no desktop"
+    "m5_bash|5||um .sh com erro de sintaxe no f5/"
+    "m5_shellcheck|5|shellcheck|um .sh com variável sem aspas no f5/"
+    "m5_ps1|5|powershell|o .ps1 com erro de sintaxe"
+    "m5_dart|5|dart|o marca.sh gera Dart inválido"
+    "m5_rust|5|rustfmt|o marca.sh gera Rust inválido"
+    "m6_ip|6||um IP interno num arquivo do f5/"
+    "m6_token|6||um token do GitHub num arquivo do f5/"
+    "m6_caminho|6||um caminho de usuário do Windows no f5/"
+    "m6_arquivo|6||um arquivo .env no f5/"
+    "m6_workflow|6||um workflow com permissão de escrita"
+    "m6_action|6||uma action sem commit fixado"
+    "m6_credencial|6||um checkout de build deixa o token no .git/config"
+    "m6_token_cache|6||o token do cache fica no ambiente do build"
+    "m6_download|6||um zip baixado no build sem conferir o SHA-256"
+    "m6_pip_git|6||o pip instala de um repositório git sem commit fixo"
+    "m7_sobre_ramo|7||o Sobre aponta para o repositório, não para o commit"
+    "m7_leiame_fora|7||o build do Windows não põe o LEIA-ME no artefato"
+)
+
+PEGOU=0
+ESCAPOU=0
+NAO_TESTADA=0
+ERRO=0
+RESUMO=()
+for item in "${MUTACOES[@]}"; do
+    IFS='|' read -r nome regra precisa desc <<< "$item"
+    if [ "${#FILTROS[@]}" -gt 0 ]; then
+        casou=0
+        for f in "${FILTROS[@]}"; do [[ "$nome" == "$f"* ]] && casou=1; done
+        [ "$casou" = 1 ] || continue
+    fi
+    if ! tem_ferramenta "$precisa"; then
+        if [ "$EXIGIR" = "1" ]; then
+            RESUMO+=("ERRO        $nome (regra $regra): falta $precisa")
+            ERRO=$((ERRO + 1))
+        else
+            RESUMO+=("NÃO TESTADA $nome (regra $regra): falta $precisa aqui")
+            NAO_TESTADA=$((NAO_TESTADA + 1))
+        fi
+        continue
+    fi
+    repor
+    if ! (cd "$COPIA" && "$nome") > "$TMP/plantar.log" 2>&1; then
+        RESUMO+=("ERRO        $nome (regra $regra): não consegui plantar: $(tail -1 "$TMP/plantar.log")")
+        ERRO=$((ERRO + 1))
+        continue
+    fi
+    (cd "$COPIA" && bash f5/verificar.sh --na-copia) > "$TMP/$nome.log" 2>&1
+    rc=$?
+    regras_falhas="$(sed -n 's/^  - regra \([0-9]\):.*/\1/p' "$TMP/$nome.log" | sort -u | tr '\n' ' ')"
+    if [ "$rc" -eq 1 ] && grep -q "^  - regra $regra:" "$TMP/$nome.log"; then
+        RESUMO+=("PEGOU       $nome (regra $regra): $desc  [falharam: $regras_falhas]")
+        PEGOU=$((PEGOU + 1))
+    else
+        RESUMO+=("ESCAPOU     $nome (regra $regra): $desc  [saída $rc; falharam: ${regras_falhas:-nenhuma}]")
+        ESCAPOU=$((ESCAPOU + 1))
+        echo "--- log de $nome:"
+        grep -E "FALHA|^OK|^FALHOU" "$TMP/$nome.log" | head -10
+    fi
+    echo "${RESUMO[-1]}"
+done
+
+echo ""
+echo "== Resumo das mutações"
+printf '%s\n' "${RESUMO[@]}"
+echo "Pegou: $PEGOU. Escapou: $ESCAPOU. Não testada aqui: $NAO_TESTADA. Erro: $ERRO."
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    # O resumo vira uma anotação (::notice), que a API pública mostra sem precisar do log.
+    texto="Pegou: $PEGOU. Escapou: $ESCAPOU. Não testada: $NAO_TESTADA. Erro: $ERRO."
+    for l in "${RESUMO[@]}"; do texto+=$'\n'"$l"; done
+    texto="${texto//'%'/%25}"
+    texto="${texto//$'\n'/%0A}"
+    echo "::notice title=Mutações::$texto"
+fi
+[ "$ESCAPOU" -eq 0 ] && [ "$ERRO" -eq 0 ]

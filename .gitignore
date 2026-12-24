@@ -61,3 +61,6 @@ flutter/web/
 # Local git worktrees
 .worktrees/
 flutter/*.sh
+
+# F5: os arquivos da marca (f5/marca/) entram no repositório
+!f5/marca/*.png
