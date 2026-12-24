@@ -25,7 +25,7 @@ if (-not $admin -and ($Mutacoes -or $env:F5_EXIGIR_TUDO -eq '1')) {
 if ($Mutacoes) {
     # nome | o que o teste tem que acusar | trecho original | trecho quebrado
     $lista = @(
-        @('herda_acl', 'FALHA: mae-nova: não herda permissão de cima', '$acl.SetAccessRuleProtection($true, $false)', '$acl.SetAccessRuleProtection($false, $false)'),
+        @('herda_acl', 'FALHA: pasta do backup: não herda permissão de cima', '$acl.SetAccessRuleProtection($true, $false)', '$acl.SetAccessRuleProtection($false, $false)'),
         @('segue_juncao', 'FALHA: recusa a pasta mãe que é junção', ' -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)', ''),
         @('qualquer_dono', 'FALHA: recusa a pasta mãe que é de outro dono', 'if ($DonosAceitos -notcontains $dono) {', 'if ($false) {'),
         @('nome_previsivel', 'FALHA: o nome tem uma parte aleatória', "(`$Prefixo + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))", '$Prefixo'),
@@ -113,10 +113,10 @@ try {
         $mae = Join-Path $tmp 'mae-nova'
         $p = New-PastaSoAdmin $mae 'backup-teste' $donos
         Confere ((Split-Path -Leaf $p) -match '^backup-teste-[0-9a-f]{8}$') "o nome tem uma parte aleatória ($(Split-Path -Leaf $p))"
-        foreach ($q in $mae, $p) {
-            $r = Test-SoAdmin $q
-            Confere $r.Protegida "$(Split-Path -Leaf $q): não herda permissão de cima"
-            Confere ($r.Sids -eq 'S-1-5-18,S-1-5-32-544') "$(Split-Path -Leaf $q): só Administradores e SYSTEM (achei: $($r.Sids))"
+        foreach ($par in @(@('mãe nova', $mae), @('pasta do backup', $p))) {
+            $r = Test-SoAdmin $par[1]
+            Confere $r.Protegida "$($par[0]): não herda permissão de cima"
+            Confere ($r.Sids -eq 'S-1-5-18,S-1-5-32-544') "$($par[0]): só Administradores e SYSTEM (achei: $($r.Sids))"
         }
 
         Write-Host '== Pasta mãe que já existe, de um dono aceito'
