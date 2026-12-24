@@ -63,6 +63,8 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           submodules: recursive
+          # F5: o token do checkout não fica no .git/config: nenhum passo depois dele precisa.
+          persist-credentials: false
 
       - name: Aplicar a marca F5 (f5/marca.sh)
         shell: bash
@@ -146,6 +148,17 @@ jobs:
             exit 1
           fi
           head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log" || true
+
+      # F5: o token do cache do Actions (exportado no começo do job) só serve para o vcpkg, acima.
+      # Daqui em diante o build roda código de terceiros (build.rs dos crates, pacotes do Flutter):
+      # sem o token no ambiente, nenhum deles grava no cache que os próximos builds vão ler. As
+      # actions em JavaScript (cache, upload) continuam recebendo o token do próprio runner; o
+      # f5-verificar.yml (job token-do-cache) prova isso a cada push.
+      - name: Tirar o token do cache do ambiente (F5)
+        shell: bash
+        run: |
+          echo "ACTIONS_RUNTIME_TOKEN=" >> "$GITHUB_ENV"
+          echo "ACTIONS_CACHE_URL=" >> "$GITHUB_ENV"
 
       - name: Show version information (Rust, cargo, Clang)
         shell: bash

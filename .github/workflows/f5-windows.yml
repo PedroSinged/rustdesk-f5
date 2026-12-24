@@ -54,6 +54,8 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           submodules: recursive
+          # F5: o token do checkout não fica no .git/config: nenhum passo depois dele precisa.
+          persist-credentials: false
 
       - name: Aplicar a marca F5 (f5/marca.sh)
         shell: bash
@@ -113,7 +115,14 @@ jobs:
           $destino = Join-Path ([IO.Path]::GetFullPath($env:FLUTTER_ROOT)) 'bin\cache\artifacts\engine\windows-x64-release'
           if (-not (Test-Path -LiteralPath $destino -PathType Container)) { throw "Não achei ${destino}: o precache não baixou o motor do Windows." }
           Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
-          Write-Output "SHA-256 do windows-x64-release.zip do RustDesk: $((Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash)"
+          # F5: o release "main" do rustdesk/engine pode ser trocado a qualquer hora, então o zip é
+          # conferido pelo SHA-256. Este é o do build #2: em 24/12/2026, o flutter_windows.dll dele
+          # tem o mesmo md5 do que está dentro do pacote do build #2. Se mudar, o build para: confira
+          # o zip novo antes de trocar o valor.
+          $f5ShaMotor = 'EC8CABF36EE4FF24C8D98DE25B00E70781EB03876265AEE84D0FE554A110036E'
+          $shaMotor = (Get-FileHash windows-x64-release.zip -Algorithm SHA256).Hash
+          Write-Output "SHA-256 do windows-x64-release.zip do RustDesk: $shaMotor"
+          if ($shaMotor -ne $f5ShaMotor) { throw "O windows-x64-release.zip do RustDesk mudou (SHA-256 $shaMotor; esperado $f5ShaMotor)." }
           Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
           $origem = (Resolve-Path windows-x64-release).Path
           $esperado = @(Get-ChildItem -LiteralPath $origem -Recurse -File | ForEach-Object {
@@ -175,6 +184,17 @@ jobs:
           head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-x64-windows-static-rel-out.log" || true
         shell: bash
 
+      # F5: o token do cache do Actions (exportado no começo do job) só serve para o vcpkg, acima.
+      # Daqui em diante o build roda código de terceiros (build.rs dos crates, pacotes do Flutter):
+      # sem o token no ambiente, nenhum deles grava no cache que os próximos builds vão ler. As
+      # actions em JavaScript (cache, upload) continuam recebendo o token do próprio runner; o
+      # f5-verificar.yml (job token-do-cache) prova isso a cada push.
+      - name: Tirar o token do cache do ambiente (F5)
+        shell: bash
+        run: |
+          echo "ACTIONS_RUNTIME_TOKEN=" >> "$GITHUB_ENV"
+          echo "ACTIONS_CACHE_URL=" >> "$GITHUB_ENV"
+
       - name: Build rustdesk
         run: |
           # Windows: build RustDesk (o executável já sai como F5AcessoRemoto.exe, pelo f5/marca.sh)
@@ -184,12 +204,23 @@ jobs:
 
           # Download usbmmidd_v2.zip and extract it to ./rustdesk
           Invoke-WebRequest -Uri https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
+          # F5: conferido pelo SHA-256 (o do build #2: em 24/12/2026, os arquivos que entram no pacote
+          # têm o mesmo md5 dos do pacote do build #2). Se mudar, o build para.
+          $f5ShaIdd = '629B51E9944762BAE73948171C65D09A79595CF4C771A82EBC003FBBA5B24F51'
+          $shaIdd = (Get-FileHash usbmmidd_v2.zip -Algorithm SHA256).Hash
+          if ($shaIdd -ne $f5ShaIdd) { throw "O usbmmidd_v2.zip mudou (SHA-256 $shaIdd; esperado $f5ShaIdd)." }
           Expand-Archive usbmmidd_v2.zip -DestinationPath .
           Remove-Item -Path usbmmidd_v2\Win32 -Recurse
           Remove-Item -Path "usbmmidd_v2\deviceinstaller64.exe", "usbmmidd_v2\deviceinstaller.exe", "usbmmidd_v2\usbmmidd.bat"
           mv -Force .\usbmmidd_v2 ./rustdesk
 
           # Download printer driver files and extract them to ./rustdesk
+          # F5: os dois zips são conferidos pelo SHA-256 fixado aqui (os do build #2: em 24/12/2026, os
+          # arquivos que entram no pacote têm o mesmo md5 dos do pacote do build #2). O sha256sums do
+          # RustDesk vem do mesmo lugar que os zips e, sozinho, não prova nada. Se o driver não entrar
+          # no pacote (download falhou ou o SHA-256 mudou), o build para, no fim deste bloco.
+          $f5ShaDriver = 'C4CF4D3B48C4D9079B243EDC43BB1DB03B076282BC259C9F49883E9DB20FA8B5'
+          $f5ShaAdapter = 'E90E5D52C8807B4C6293C78A52479338715E0BF396B1B34802777B8C452E6781'
           try {
             Invoke-WebRequest -Uri https://github.com/rustdesk/hbb_common/releases/download/driver/rustdesk_printer_driver_v4-1.4.zip -OutFile rustdesk_printer_driver_v4-1.4.zip
             Invoke-WebRequest -Uri https://github.com/rustdesk/hbb_common/releases/download/driver/printer_driver_adapter.zip -OutFile printer_driver_adapter.zip
@@ -200,7 +231,9 @@ jobs:
             $downloadsum_driver = Get-FileHash -Path rustdesk_printer_driver_v4-1.4.zip -Algorithm SHA256
             $checksum_adapter = (Select-String -Path .\sha256sums -Pattern '^([a-fA-F0-9]{64}) \*printer_driver_adapter\.zip$').Matches.Groups[1].Value
             $downloadsum_adapter = Get-FileHash -Path printer_driver_adapter.zip -Algorithm SHA256
-            if ($checksum_driver -eq $downloadsum_driver.Hash -and $checksum_adapter -eq $downloadsum_adapter.Hash) {
+            if ($downloadsum_driver.Hash -ne $f5ShaDriver -or $downloadsum_adapter.Hash -ne $f5ShaAdapter) {
+                Write-Output "F5: o SHA-256 do driver de impressora mudou: driver $($downloadsum_driver.Hash) (esperado $f5ShaDriver), adaptador $($downloadsum_adapter.Hash) (esperado $f5ShaAdapter)."
+            } elseif ($checksum_driver -eq $downloadsum_driver.Hash -and $checksum_adapter -eq $downloadsum_adapter.Hash) {
                 Write-Output "rustdesk_printer_driver_v4-1.4, checksums match, extract the file."
                 Expand-Archive rustdesk_printer_driver_v4-1.4.zip -DestinationPath .
                 mkdir ./rustdesk/drivers
@@ -214,6 +247,9 @@ jobs:
             }
           } catch {
               Write-Host "Ingore the printer driver error."
+          }
+          if (-not (Test-Path ./rustdesk/printer_driver_adapter.dll) -or -not (Test-Path ./rustdesk/drivers/RustDeskPrinterDriver/RustDeskPrinterDriver.inf)) {
+            throw "F5: o driver de impressora não entrou no pacote (veja as mensagens acima). O build #2 tinha."
           }
 
       - name: Download RustDeskTempTopMostWindow artifacts

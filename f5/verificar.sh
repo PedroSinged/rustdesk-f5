@@ -653,6 +653,46 @@ for wf in .github/workflows/f5-*.yml; do
         fi
     done < <(grep -E '^\s*(-\s*)?uses:' "$wf")
 done
+# O que fica com o build e o que ele baixa: credencial do checkout, token do cache, downloads.
+for wf in .github/workflows/f5-*.yml; do
+    n_co="$(grep -cE '^\s*(-\s*)?uses:\s*actions/checkout@' "$wf")"
+    n_pc="$(grep -cE '^\s*persist-credentials:\s*false\s*$' "$wf")"
+    if [ "$n_co" != "$n_pc" ]; then
+        falha "$wf: $n_co checkout(s) e só $n_pc com persist-credentials: false (o token ficaria no .git/config)"
+    elif [ "$n_co" != 0 ]; then
+        ok "$wf: o token do checkout não fica no .git/config ($n_co checkout(s))"
+    fi
+    # O token do cache (exportado para o vcpkg) sai do ambiente logo depois do vcpkg.
+    if grep -q "Install vcpkg dependencies" "$wf"; then
+        # shellcheck disable=SC2016  # $GITHUB_ENV é texto do workflow, não variável deste script
+        tem_perl "$wf" '(?s)      - name: Install vcpkg dependencies\r?\n(?:(?!\n      - name: ).)*\n      - name: Tirar o token do cache do ambiente \(F5\)\r?\n        shell: bash\r?\n        run: \|\r?\n          echo "ACTIONS_RUNTIME_TOKEN=" >> "\$GITHUB_ENV"\r?\n          echo "ACTIONS_CACHE_URL=" >> "\$GITHUB_ENV"\r?\n' \
+            "$wf: o token do cache sai do ambiente logo depois do vcpkg"
+    fi
+    # Nada instalado de repositório git sem commit fixo; git clone só com checkout de commit fixo.
+    while IFS= read -r l; do
+        falha "$wf: instala de um repositório git sem commit fixo: $l"
+    done < <(grep -nE 'pip3? install .*git\+https?://' "$wf" | grep -vE '\.git@[0-9a-f]{40}([[:space:]"]|$)')
+    if grep -qE '^\s*git clone ' "$wf" && ! grep -qE 'git checkout [0-9a-f]{40}' "$wf"; then
+        falha "$wf: git clone sem checkout de um commit fixo"
+    fi
+    # Windows: cada zip baixado é conferido por um SHA-256 fixado no workflow, e o build para se mudar.
+    n_zip="$(grep -cE 'Invoke-WebRequest -Uri \S+ -OutFile \S+\.zip' "$wf")"
+    if [ "$n_zip" != 0 ]; then
+        n_const="$(grep -cE "^\s*\\\$f5Sha[A-Za-z]+ = '[0-9A-F]{64}'\s*$" "$wf")"
+        n_cmp="$(grep -oE -- "-ne \\\$f5Sha[A-Za-z]+\b" "$wf" | wc -l | tr -d ' ')"
+        sem_hash=""
+        while IFS= read -r z; do
+            grep -qE "Get-FileHash (-Path )?$z -Algorithm SHA256" "$wf" || sem_hash="$sem_hash $z"
+        done < <(grep -oE -- '-OutFile \S+\.zip' "$wf" | sed 's/^-OutFile //')
+        if [ "$n_const" = "$n_zip" ] && [ "$n_cmp" -ge "$n_zip" ] && [ -z "$sem_hash" ]; then
+            ok "$wf: os $n_zip zip(s) baixados são conferidos por SHA-256 fixado"
+        else
+            falha "$wf: $n_zip zip(s) baixados, $n_const SHA-256 fixado(s), $n_cmp comparação(ões); sem Get-FileHash:${sem_hash:- nenhum}"
+        fi
+    fi
+done
+tem .github/workflows/f5-windows.yml 'throw "F5: o driver de impressora não entrou no pacote' \
+    "Windows: o build para se o driver de impressora não entrar no pacote"
 
 # =============================================================================================
 regra 7 "AGPL-3.0: quem recebe o programa chega ao código do commit que o gerou"

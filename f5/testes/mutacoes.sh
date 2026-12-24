@@ -102,6 +102,10 @@ m6_caminho() { printf 'backup em C:\\%s\\fulano\\Desktop\n' Users > f5/notas.txt
 m6_arquivo() { echo "X=1" > f5/servidor.env; }
 m6_workflow() { trocar_em .github/workflows/f5-windows.yml 's/^  contents: read(\r?)$/  contents: write$1/m' && fechar; }
 m6_action() { trocar_em .github/workflows/f5-bridge.yml 's/actions\/checkout@[0-9a-f]{40}/actions\/checkout\@v4/' && fechar; }
+m6_credencial() { trocar_em .github/workflows/f5-windows.yml 's/\n          persist-credentials: false\r?\n/\n/' && fechar; }
+m6_token_cache() { trocar_em .github/workflows/f5-linux.yml 's/- name: Tirar o token do cache do ambiente \(F5\)/- name: Mostrar o ambiente/' && fechar; }
+m6_download() { trocar_em .github/workflows/f5-windows.yml 's/if \(\$shaIdd -ne \$f5ShaIdd\)/if (\$shaIdd -ne \$shaIdd)/' && fechar; }
+m6_pip_git() { trocar_em .github/workflows/f5-linux.yml 's/appimage-builder\.git\@[0-9a-f]{40}/appimage-builder.git/' && fechar; }
 m7_sobre_ramo() { trocar_em f5/marca.sh 's{^FONTE_COMMIT_URL="\$FONTE_URL/tree/\$COMMIT"$}{FONTE_COMMIT_URL="\$FONTE_URL"}m'; }
 m7_leiame_fora() { trocar_em .github/workflows/f5-windows.yml 's/\n            SignOutput\/LEIA-ME-[^\n]*//' && fechar; }
 
@@ -138,6 +142,10 @@ MUTACOES=(
     "m6_arquivo|6||um arquivo .env no f5/"
     "m6_workflow|6||um workflow com permissão de escrita"
     "m6_action|6||uma action sem commit fixado"
+    "m6_credencial|6||um checkout de build deixa o token no .git/config"
+    "m6_token_cache|6||o token do cache fica no ambiente do build"
+    "m6_download|6||um zip baixado no build sem conferir o SHA-256"
+    "m6_pip_git|6||o pip instala de um repositório git sem commit fixo"
     "m7_sobre_ramo|7||o Sobre aponta para o repositório, não para o commit"
     "m7_leiame_fora|7||o build do Windows não põe o LEIA-ME no artefato"
 )

@@ -52,6 +52,8 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           submodules: recursive
+          # F5: o token do checkout não fica no .git/config: nenhum passo depois dele precisa.
+          persist-credentials: false
 
       - name: Aplicar a marca F5 (f5/marca.sh)
         shell: bash
@@ -109,6 +111,17 @@ jobs:
           fi
           head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-x64-linux-rel-out.log" || true
         shell: bash
+
+      # F5: o token do cache do Actions (exportado no começo do job) só serve para o vcpkg, acima.
+      # Daqui em diante o build roda código de terceiros (build.rs dos crates, pacotes do Flutter):
+      # sem o token no ambiente, nenhum deles grava no cache que os próximos builds vão ler. As
+      # actions em JavaScript (cache, upload) continuam recebendo o token do próprio runner; o
+      # f5-verificar.yml (job token-do-cache) prova isso a cada push.
+      - name: Tirar o token do cache do ambiente (F5)
+        shell: bash
+        run: |
+          echo "ACTIONS_RUNTIME_TOKEN=" >> "$GITHUB_ENV"
+          echo "ACTIONS_CACHE_URL=" >> "$GITHUB_ENV"
 
       - name: Restore bridge files
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -263,6 +276,8 @@ jobs:
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
         with:
           submodules: recursive
+          # F5: o token do checkout não fica no .git/config: nenhum passo depois dele precisa.
+          persist-credentials: false
 
       - name: Aplicar a marca F5 (f5/marca.sh)
         shell: bash
@@ -288,7 +303,9 @@ jobs:
           # set-up appimage-builder
           # https://github.com/AppImage/AppImageKit/issues/1395
           sudo pip3 install "setuptools_scm<10"
-          sudo pip3 install git+https://github.com/rustdesk-org/appimage-builder.git
+          # F5: fixado por commit (o último do main em 24/12/2026, de 19/01/2025); sem isso, o pip
+          # instalaria, como root, o que estivesse no main na hora do build.
+          sudo pip3 install git+https://github.com/rustdesk-org/appimage-builder.git@4ea36c95c6f3e29ff3c35807c1651ba353302f21
           # run appimage-builder
           pushd appimage
           sudo appimage-builder --skip-tests --recipe ./AppImageBuilder-x86_64.yml
