@@ -53,6 +53,11 @@ jobs:
           F5_EXIGIR_TUDO: "1"
         run: bash f5/verificar.sh --na-copia
 
+      # Os instaladores de Linux e macOS, com o mundo de fora falso (nada é instalado no runner).
+      - name: Testes dos instaladores
+        run: |
+          bash f5/testes/instalar-linux-teste.sh
+
   mutacoes:
     name: Provar que a verificação pega erro
     needs: verificar
@@ -75,3 +80,7 @@ jobs:
         env:
           F5_EXIGIR_TUDO: "1"
         run: bash f5/testes/mutacoes.sh
+
+      - name: Mutações dos instaladores
+        run: |
+          bash f5/testes/mutacoes-instalador.sh
