@@ -65,10 +65,21 @@ regra() {
     echo "== Regra $1: $2"
 }
 ok() { echo "   ok: $*"; }
+# No GitHub Actions, cada falha vira também uma anotação (::error), que aparece no resumo da
+# execução e na API pública, sem precisar abrir o log.
+anotar() { # tipo título mensagem
+    [ "${GITHUB_ACTIONS:-}" = "true" ] || return 0
+    local m="$3"
+    m="${m//'%'/%25}"
+    m="${m//$'\r'/%0D}"
+    m="${m//$'\n'/%0A}"
+    echo "::$1 title=$2::$m"
+}
 falha() {
     echo "   FALHA: $*"
     FALHAS=$((FALHAS + 1))
     LISTA_FALHAS+=("regra $REGRA: $*")
+    anotar error "verificar.sh, regra $REGRA" "$*"
 }
 pular() {
     if [ "$EXIGIR" = "1" ]; then
@@ -614,6 +625,7 @@ echo "== Resultado"
 if [ "$FALHAS" -gt 0 ]; then
     echo "FALHOU: $FALHAS problema(s)."
     for l in "${LISTA_FALHAS[@]}"; do echo "  - $l"; done
+    anotar notice "verificar.sh" "FALHOU: $FALHAS problema(s)"
     [ "$PULOS" -gt 0 ] && echo "($PULOS parte(s) pulada(s) por falta de ferramenta.)"
     exit 1
 fi
@@ -622,4 +634,5 @@ if [ "$PULOS" -gt 0 ]; then
 else
     echo "OK: todas as regras passaram."
 fi
+anotar notice "verificar.sh" "OK ($PULOS parte(s) pulada(s))"
 exit 0

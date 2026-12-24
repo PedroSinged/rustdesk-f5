@@ -179,4 +179,12 @@ echo ""
 echo "== Resumo das mutações"
 printf '%s\n' "${RESUMO[@]}"
 echo "Pegou: $PEGOU. Escapou: $ESCAPOU. Não testada aqui: $NAO_TESTADA. Erro: $ERRO."
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    # O resumo vira uma anotação (::notice), que a API pública mostra sem precisar do log.
+    texto="Pegou: $PEGOU. Escapou: $ESCAPOU. Não testada: $NAO_TESTADA. Erro: $ERRO."
+    for l in "${RESUMO[@]}"; do texto+=$'\n'"$l"; done
+    texto="${texto//'%'/%25}"
+    texto="${texto//$'\n'/%0A}"
+    echo "::notice title=Mutações::$texto"
+fi
 [ "$ESCAPOU" -eq 0 ] && [ "$ERRO" -eq 0 ]
