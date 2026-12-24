@@ -121,6 +121,8 @@ m6_pip_git() { trocar_em .github/workflows/f5-linux.yml 's/appimage-builder\.git
 m6_linux_drm() { trocar_em .github/workflows/f5-linux.yml 's/python3 \.\/build\.py --flutter --skip-cargo --no-drm/python3 .\/build.py --flutter --skip-cargo/' && fechar; }
 m6_linux_download() { trocar_em .github/workflows/f5-linux.yml 's/\n[^\n]*FLUTTER_SHA256:\?[^\n]*sha256sum -c - \|\| exit 1\r?\n/\n/' && fechar; }
 m6_mac_download() { trocar_em .github/workflows/f5-macos.yml 's/\n[^\n]*\| shasum -a 256 -c -\r?\n/\n/' && fechar; }
+m6_gatilho_pr() { trocar_em .github/workflows/f5-windows.yml 's/^on:\r?\n/on:\n  pull_request_target:\n/m' && fechar; }
+m6_gatilho_branch() { trocar_em .github/workflows/f5-linux.yml 's/branches: \["f5\/build-linux"\]/branches: ["f5\/build-linux", "f5\/*"]/' && fechar; }
 m7_sobre_ramo() { trocar_em f5/marca.sh 's{^FONTE_COMMIT_URL="\$FONTE_URL/tree/\$COMMIT"$}{FONTE_COMMIT_URL="\$FONTE_URL"}m'; }
 m7_leiame_fora() { trocar_em .github/workflows/f5-windows.yml 's/\n            SignOutput\/LEIA-ME-[^\n]*//' && fechar; }
 m8_janela_servidor() { trocar_em f5/marca.sh 's/        let no_server = no_server \|\| crate::platform::is_installed\(\);\n//'; }
@@ -130,6 +132,7 @@ m8_mensagem() { trocar_em f5/marca.sh 's/O acesso remoto está desligado\. A F5 
 m8_bandeja_pipe() { trocar_em f5/marca.sh 's/if crate::platform::is_self_service_running\(\) \|\| pipe_recente \{/if crate::platform::is_self_service_running() \&\& pipe_recente {/'; }
 m8_bandeja_sem_vigia() { trocar_em f5/marca.sh 's/    std::thread::spawn\(f5_vigia_servico\);\x27/    let _ = f5_vigia_servico;\x27/'; }
 m8_bandeja_nao_volta() { trocar_em f5/marca.sh 's/run_exe_in_cur_session\(&exe, vec!\["--tray"\], true\)/run_exe_in_cur_session(\&exe, vec!["--cm"], true)/'; }
+m8_server_manual() { trocar_em f5/marca.sh 's/if crate::platform::is_installed\(\) && !crate::platform::is_root\(\) \{\n                log::warn!\("F5AcessoRemoto: --server fora/if false \&\& crate::platform::is_installed() {\n                log::warn!("F5AcessoRemoto: --server fora/'; }
 m9_dacl_todos() { trocar_em f5/marca.sh 's/O:SYD:P\(A;;GA;;;SY\)\(A;;GA;;;BA\)/O:SYD:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;WD)/'; }
 m9_impostor() { trocar_em f5/marca.sh 's/            if let Err\(err\) = conferir\(h\) \{/            if let Err(err) = Ok::<(), hbb_common::anyhow::Error>(()) {/'; }
 m9_dono() { trocar_em f5/marca.sh 's/if sid\(dono\)\? != SID_SYSTEM \{/if sid(dono)?.is_empty() {/'; }
@@ -189,6 +192,8 @@ MUTACOES=(
     "m6_linux_drm|6||o build do Linux volta a ter a captura DRM (libdrmtap como root)"
     "m6_linux_download|6||o Flutter do Linux é baixado sem conferir o SHA-256"
     "m6_mac_download|6||o NASM do macOS é baixado sem conferir o SHA-256"
+    "m6_gatilho_pr|6||um build com gatilho de pull_request_target"
+    "m6_gatilho_branch|6||o build do Linux dispara por push em qualquer branch f5/*"
     "m7_sobre_ramo|7||o Sobre aponta para o repositório, não para o commit"
     "m7_leiame_fora|7||o build do Windows não põe o LEIA-ME no artefato"
     "m8_janela_servidor|8||a janela do programa instalado volta a virar servidor"
@@ -198,6 +203,7 @@ MUTACOES=(
     "m8_bandeja_pipe|8||a bandeja sai por uma falha rápida do pipe"
     "m8_bandeja_sem_vigia|8||a bandeja não vigia o serviço"
     "m8_bandeja_nao_volta|8||o --server não abre a bandeja de volta"
+    "m8_server_manual|8||um --server aberto à mão volta a virar servidor"
     "m9_dacl_todos|9||o evento deixa qualquer um abrir"
     "m9_impostor|9||um evento que já existia e não é nosso é usado"
     "m9_dono|9||o evento de outro dono passa como nosso"

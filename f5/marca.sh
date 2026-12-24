@@ -909,6 +909,21 @@ trocar "status: a mensagem da F5 com o serviço parado" "$CONN_DART" \
 trocar "status: o ponto fica laranja com o serviço parado" "$CONN_DART" \
     '                color: _svcStopped.value ||' \
     '                color: _f5ServicoParado.value || _svcStopped.value ||'
+# C, pela linha de comando: no Windows, o --server de verdade é aberto pelo serviço, como SYSTEM
+# (launch_server -> launch_privileged_process, em src/platform/windows.rs). Com o programa
+# instalado e o serviço parado, um "F5AcessoRemoto.exe --server" aberto à mão por um usuário viraria
+# servidor e deixaria a máquina acessível, como a janela fazia: ele sai.
+trocar "linha de comando: --server fora do serviço (não SYSTEM) sai, com o programa instalado" "$CORE_MAIN" \
+    '            log::info!("start --server with user {}", crate::username());' \
+    '            log::info!("start --server with user {}", crate::username());
+            // F5AcessoRemoto (f5/marca.sh): no Windows, o --server de verdade é aberto pelo
+            // serviço, como SYSTEM. Com o programa instalado, um --server aberto à mão (com o
+            // serviço parado) deixaria a máquina acessível: sai.
+            #[cfg(windows)]
+            if crate::platform::is_installed() && !crate::platform::is_root() {
+                log::warn!("F5AcessoRemoto: --server fora do serviço (não é SYSTEM); recusado");
+                return None;
+            }'
 # A. A bandeja do Windows sai quando o serviço some. Ela já consulta o pipe do --server a cada
 #    segundo para contar as sessões; agora um vigia também pergunta ao gerenciador de serviços do
 #    Windows. Só sai depois de 15 s seguidos sem o serviço E sem o pipe: uma falha rápida do pipe,

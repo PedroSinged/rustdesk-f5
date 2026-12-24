@@ -735,6 +735,21 @@ for wf in .github/workflows/f5-*.yml; do
     if grep -qE '^\s*git clone ' "$wf" && ! grep -qE 'git checkout [0-9a-f]{40}' "$wf"; then
         falha "$wf: git clone sem checkout de um commit fixo"
     fi
+    # Gatilhos: nada de pull_request (nem pull_request_target, que roda com o token do repositório
+    # em código de fora). Um build só dispara pela aba Actions ou pelo push na branch própria.
+    if grep -qE '^\s*pull_request(_target)?\s*:' "$wf"; then
+        falha "$wf: tem gatilho de pull_request (código de fora rodaria aqui)"
+    fi
+    case "$wf" in
+        */f5-windows.yml|*/f5-linux.yml|*/f5-macos.yml)
+            so="${wf##*/f5-}"; so="${so%.yml}"
+            if grep -qF "    branches: [\"f5/build-$so\"]" "$wf" && [ "$(grep -cE '^\s*branches:' "$wf")" = 1 ]; then
+                ok "$wf: o push só dispara pela branch f5/build-$so"
+            else
+                falha "$wf: o push tem que disparar só pela branch f5/build-$so"
+            fi
+            ;;
+    esac
     # Linux: sem a captura DRM (a libdrmtap seria carregada pelo serviço root de /usr/lib/rustdesk/),
     # e cada arquivo baixado com wget (o Rust e o Flutter) conferido pelo SHA-256 fixado.
     if [ "$wf" = .github/workflows/f5-linux.yml ]; then
@@ -820,6 +835,8 @@ if [ "$n_janela" = 1 ]; then
 else
     falha "janela: $n_janela ponto(s) com start_server(false, ...) em $CM, esperava 1"
 fi
+tem_perl "$CM" '(?s)\} else if args\[0\] == "--server" \{\s*log::info!\("start --server with user \{\}", crate::username\(\)\);\s*//[^\n]*\n\s*//[^\n]*\n\s*//[^\n]*\n\s*#\[cfg\(windows\)\]\s*if crate::platform::is_installed\(\) && !crate::platform::is_root\(\) \{\s*log::warn!\([^\n]*\);\s*return None;' \
+    "linha de comando: com o programa instalado, um --server que não veio do serviço (SYSTEM) sai"
 tem src/ui_interface.rs "            status_num: -2," "status: sem o pipe do serviço, o status é -2"
 nao_tem src/ui_interface.rs "            status_num: -1," "status: o -1 ficou só para o servidor de ID fora"
 CD=flutter/lib/desktop/pages/connection_page.dart
@@ -844,6 +861,13 @@ tem_perl "$CM" '(?s)\} else if args\[0\] == "--tray" \{.*?while !crate::platform
 tem_perl "$CM" '(?s)crate::privacy_mode::restore_reg_connectivity\(true, false\);\s*// F5AcessoRemoto[^\n]*\n\s*#\[cfg\(windows\)\]\s*std::thread::spawn\(\|\| \{.*?run_exe_in_cur_session\(&exe, vec!\["--tray"\], true\)' \
     "bandeja: o --server do Windows abre a bandeja da sessão (ela volta com o serviço)"
 tem "$TR" '    if !crate::platform::windows::try_lock_tray_single_instance() {' "bandeja: uma por sessão (trava do RustDesk)"
+tem f5/TESTE-BANCADA.md "**A máquina não fica acessível:**" "Bancada: o roteiro tem o passo do serviço parado com a janela aberta"
+n_passos="$(grep -cE '^\| [0-9]+ \|' f5/TESTE-BANCADA.md)"
+if [ "$n_passos" -ge 1 ] && [ "$n_passos" -le 20 ]; then
+    ok "Bancada: $n_passos passos (até 20)"
+else
+    falha "Bancada: o roteiro tem $n_passos passos (tem que ter de 1 a 20)"
+fi
 
 # =============================================================================================
 regra 9 "Windows: o evento Global\\F5AcessoRemoto-sessao só existe com conexão autorizada, e só SYSTEM e Administradores mexem nele"
