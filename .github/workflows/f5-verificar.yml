@@ -1,0 +1,77 @@
+# F5: verificação automática da marca F5AcessoRemoto. Não compila nada.
+# - "verificar" roda o f5/verificar.sh: aplica o f5/marca.sh numa cópia e confere as regras
+#   (marca inteira e idempotente, textos, servidor e chave, atualização desligada, links,
+#   sintaxe dos scripts, nada de segredo).
+# - "mutacoes" prova que a verificação pega erro: planta um defeito por regra numa cópia e
+#   confere que o f5/verificar.sh falha na regra certa (f5/testes/mutacoes.sh).
+# Roda a cada push da f5/1.4.9 e também pela aba Actions (Run workflow). Só leitura, sem segredo.
+name: F5 - Verificar a marca
+
+on:
+  push:
+    branches: ["f5/1.4.9"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f5-verificar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    name: Verificar a marca
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      # O Dart do Flutter 3.24.5 (o do build), só para o parser e o teste dos links.
+      - name: Dart
+        uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+        with:
+          sdk: "3.5.4"
+          cache: "false"
+
+      - name: Versões das ferramentas
+        run: |
+          bash --version | head -1
+          perl -v | sed -n 2p
+          shellcheck --version | sed -n 2p
+          pwsh -NoProfile -Command '$PSVersionTable.PSVersion.ToString()'
+          python3 --version
+          rustfmt --version
+          dart --version
+
+      - name: Verificar
+        env:
+          F5_EXIGIR_TUDO: "1"
+        run: bash f5/verificar.sh --na-copia
+
+  mutacoes:
+    name: Provar que a verificação pega erro
+    needs: verificar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Dart
+        uses: dart-lang/setup-dart@cee4e449d4fea02e63936d7de06aebedcd436e91 # v1.9.0
+        with:
+          sdk: "3.5.4"
+          cache: "false"
+
+      - name: Mutações
+        env:
+          F5_EXIGIR_TUDO: "1"
+        run: bash f5/testes/mutacoes.sh

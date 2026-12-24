@@ -2,7 +2,7 @@
 .SYNOPSIS
     Troca o RustDesk comum pelo F5AcessoRemoto nesta máquina, mantendo o mesmo ID.
     SÓ PARA O TESTE NA BANCADA (Windows). Depois de aprovado, a lógica vai para o
-    instalar-rustdesk.ps1 do sistema_F5.
+    instalador da F5.
 
 .DESCRIPTION
     O RustDesk guarda ID, chaves e senha permanente em arquivos com o nome do programa
@@ -377,7 +377,7 @@ Write-Host "   1. Desinstale o ${NomeNovo}: `"$exeNovo`" --uninstall" -Foregroun
 Write-Host "   2. A config do RustDesk comum continua em $($Pastas[0].Antiga) (o desinstalador não apaga)." -ForegroundColor Red
 Write-Host "      Se faltar algo, copie de volta do backup: $script:Backup\servico-$NomeAntigo -> $($Pastas[0].Antiga)" -ForegroundColor Red
 Write-Host "      e $script:Backup\usuario-$NomeAntigo -> $($Pastas[1].Antiga)" -ForegroundColor Red
-Write-Host '   3. Reinstale o RustDesk comum pelo instalador F5 de hoje (instalar-rustdesk.ps1 do sistema_F5).' -ForegroundColor Red
+Write-Host '   3. Reinstale o RustDesk comum pelo instalador da F5.' -ForegroundColor Red
 Write-Host "   Backup e log: $script:Backup" -ForegroundColor Yellow
 try { Stop-Transcript | Out-Null } catch {}
 if ($script:EsperarTecla) { Wait-Tecla }

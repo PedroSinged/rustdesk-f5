@@ -20,15 +20,15 @@ cd "$RAIZ"
 MARCA="${F5_MARCA_DIR:-$RAIZ/f5/marca}"
 
 # ---------------------------------------------------------------------------------------------
-# Valores da F5 (decisões do Pedro, 22/12/2026)
+# Valores da F5 (decisões da F5, 22/12/2026)
 # ---------------------------------------------------------------------------------------------
 NOME="F5AcessoRemoto"                 # nome do programa: sem espaço e sem acento
 NOME_MIN="f5acessoremoto"             # Linux: pacote, binário, serviço, .desktop, PAM
 EMPRESA="F5 Soluções em TI"           # metadados (pode ter acento)
 SERVIDOR="remoto.f5solucoesemti.com"  # ID e relay, portas padrão 21116/21117
 API="https://remoto.f5solucoesemti.com"
-# Chave PÚBLICA do hbbs, a mesma do instalador F5 (sistema_F5/deploy/client/instalar-rustdesk.ps1,
-# conferida contra o hbbs em 04/10/2026). Pública: não é segredo. Nenhuma chave privada passa aqui.
+# Chave PÚBLICA do hbbs, a mesma do instalador da F5 (conferida contra o hbbs em 04/10/2026).
+# Pública: não é segredo. Nenhuma chave privada passa aqui.
 CHAVE_PUBLICA="Al8OYTdFhKMT06bBNsSSi6h07qEfutit+Z+g2DHmoqQ="
 BUNDLE_ID="com.f5solucoesemti.acessoremoto"
 AZUL_CLARO="324788"                   # azul F5 no tema claro
@@ -503,7 +503,7 @@ trocar "degradê da janela de conexão recebida" flutter/lib/desktop/pages/serve
             Color(0xFF$AZUL_CLARO),"
 
 secao "Comum: bandeja sem \"Parar serviço\" e crédito da F5 no Sobre"
-# Bandeja (src/tray.rs): o item "Parar serviço" sai do menu (decisão do Pedro, 23/12/2026). Na
+# Bandeja (src/tray.rs): o item "Parar serviço" sai do menu (decisão da F5, 23/12/2026). Na
 # 1.4.9 ele só sai com a opção embutida hide-stop-service = Y; aqui fica sempre escondido.
 # O botão "Parar" do cartão "Serviço" nas Configurações (desktop_setting_page.dart, _General,
 # service()) fica como está: ele pede administrador (UAC no Windows; no Linux, uma janela do

@@ -4,7 +4,7 @@ O `f5/marca.sh` copia os arquivos desta pasta para os lugares que o RustDesk usa
 são fixos. Sem eles, o script para antes de trocar qualquer coisa e diz o que falta; ele também
 confere que cada PNG tem o tamanho certo.
 
-Origem: `C:\dev\marca-f5-para-o-fork.zip` (logo oficial, fundo transparente), entregue em 23/12/2026.
+Origem: o pacote com a marca oficial da F5 (logo com fundo transparente), entregue em 23/12/2026.
 Copie para cá com estes nomes e faça o commit (o `.gitignore` do RustDesk ignora `*.png`; a
 exceção para esta pasta já está no `.gitignore`).
 
