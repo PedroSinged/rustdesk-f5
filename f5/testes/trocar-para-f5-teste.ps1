@@ -32,6 +32,7 @@ if ($Mutacoes) {
         @('nome_sem_caixa', 'FALHA: SHA256SUMS: o nome tem que ser igual (maiúsculas contam)', '$Matches[2] -ceq $Nome', '$Matches[2] -eq $Nome')
     )
     $pegou = 0; $escapou = 0; $erro = 0
+    $nomesEscapou = @()
     $texto = [IO.File]::ReadAllText($Script)
     foreach ($m in $lista) {
         $n = ([regex]::Matches($texto, [regex]::Escape($m[2]))).Count
@@ -45,12 +46,18 @@ if ($Mutacoes) {
             Write-Host "PEGOU    $($m[0]) ($($m[1].Substring(7)))"; $pegou++
         } else {
             Write-Host "ESCAPOU  $($m[0]): esperava `"$($m[1])`" (saída $rc)"; $escapou++
+            $nomesEscapou += $m[0]
+            # No Actions, o que falhou vira anotação (o log do job só se lê com login).
+            if ($env:GITHUB_ACTIONS -eq 'true') {
+                $falhou = (($saida -split "`n" | Where-Object { $_ -match 'FALHA|rro' } | Select-Object -First 4) -join ' / ').Trim()
+                Write-Host "::warning title=Mutação $($m[0]) escapou::esperava `"$($m[1])`"; saída $rc; o teste disse: $falhou"
+            }
             ($saida -split "`n" | Where-Object { $_ -match 'FALHA|Resultado|rro' } | Select-Object -First 5) | ForEach-Object { Write-Host "         $_" }
         }
     }
     Write-Host ''
     Write-Host "trocar-para-f5.ps1: pegou $pegou, escapou $escapou, erro $erro."
-    if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::notice title=Mutações do trocar-para-f5.ps1::Pegou: $pegou. Escapou: $escapou. Erro: $erro." }
+    if ($env:GITHUB_ACTIONS -eq 'true') { Write-Host "::notice title=Mutações do trocar-para-f5.ps1::Pegou: $pegou. Escapou: $escapou $($nomesEscapou -join ', '). Erro: $erro." }
     if ($escapou -ne 0 -or $erro -ne 0) { exit 1 }
     exit 0
 }
