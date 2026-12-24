@@ -187,6 +187,11 @@ jobs:
             tree -L 3 /opt/artifacts/vcpkg/installed
           run: |
             # F5: a saída do build vai também para um arquivo, para o "Diagnóstico da falha".
+            # F5: o container (Ubuntu 18.04, Python 3.6) roda sem locale, e o Python grava em ASCII: o
+            # build.py não conseguia escrever o "control" do .deb, que tem acento (o fabricante "F5
+            # Soluções em TI", UnicodeEncodeError no generate_control_file). Com o C.UTF-8 (que o
+            # Ubuntu 18.04 traz), os arquivos saem em UTF-8, como o Debian pede.
+            export LC_ALL=C.UTF-8 LANG=C.UTF-8
             mkdir -p /workspace/.f5-logs
             exec > >(tee -a /workspace/.f5-logs/f5-4-build.log) 2>&1
             # disable git safe.directory
