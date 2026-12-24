@@ -735,6 +735,34 @@ for wf in .github/workflows/f5-*.yml; do
     if grep -qE '^\s*git clone ' "$wf" && ! grep -qE 'git checkout [0-9a-f]{40}' "$wf"; then
         falha "$wf: git clone sem checkout de um commit fixo"
     fi
+    # Linux: sem a captura DRM (a libdrmtap seria carregada pelo serviço root de /usr/lib/rustdesk/),
+    # e cada arquivo baixado com wget (o Rust e o Flutter) conferido pelo SHA-256 fixado.
+    if [ "$wf" = .github/workflows/f5-linux.yml ]; then
+        if grep -qF 'python3 ./build.py --flutter --skip-cargo --no-drm || exit 1' "$wf" \
+            && grep -qF -- 'cargo build --locked --lib --features hwcodec,flutter,unix-file-copy-paste --release || exit 1' "$wf" \
+            && ! grep -qE -- '--features [^ ]*drm' "$wf"; then
+            ok "$wf: sem a captura DRM (--no-drm e sem as features drm)"
+        else
+            falha "$wf: o build do Linux tem que ser --no-drm e sem as features drm e drm-wake"
+        fi
+        n_wget="$(grep -cE '^\s*wget (-O \S+ )?https?://' "$wf")"
+        n_sha="$(grep -cE '\| sha256sum -c - \|\| exit 1$' "$wf")"
+        if [ "$n_wget" -ge 1 ] && [ "$n_wget" = "$n_sha" ]; then
+            ok "$wf: os $n_wget arquivo(s) baixados com wget são conferidos por SHA-256 fixado"
+        else
+            falha "$wf: $n_wget wget e $n_sha conferência(s) de SHA-256 (sha256sum -c)"
+        fi
+    fi
+    # macOS: cada arquivo baixado com wget (o NASM) conferido pelo SHA-256 fixado.
+    if [ "$wf" = .github/workflows/f5-macos.yml ]; then
+        n_wget="$(grep -cE '^\s*wget (-O \S+ )?https?://' "$wf")"
+        n_sha="$(grep -cE '\| shasum -a 256 -c -$' "$wf")"
+        if [ "$n_wget" -ge 1 ] && [ "$n_wget" = "$n_sha" ]; then
+            ok "$wf: os $n_wget arquivo(s) baixados com wget são conferidos por SHA-256 fixado"
+        else
+            falha "$wf: $n_wget wget e $n_sha conferência(s) de SHA-256 (shasum -a 256 -c)"
+        fi
+    fi
     # Windows: cada zip baixado é conferido por um SHA-256 fixado no workflow, e o build para se mudar.
     n_zip="$(grep -cE 'Invoke-WebRequest -Uri \S+ -OutFile \S+\.zip' "$wf")"
     if [ "$n_zip" != 0 ]; then
