@@ -395,17 +395,32 @@ jobs:
             cmp AppDir/AppRun appimage-build/AppRun/v2.0.0/AppRun-Release-x86_64
           } 2>&1 | tee "$RUNNER_TEMP/f5-5-appimage.log"
 
+      # F5: o appimage-builder roda como root (sudo), então o .AppImage e as pastas que ele cria são
+      # do root. O passo devolve ao usuário do runner o que vai para o artefato, e a saída dele vai
+      # para o "Diagnóstico da falha" (no build 2 do Linux este passo falhou sem log legível).
       - name: SHA256SUMS
+        shell: bash
         run: |
-          cd appimage
-          cp ../LEIA-ME-F5AcessoRemoto.txt .   # AGPL-3.0: commit e link do código-fonte deste build
-          ls -l *.AppImage
-          sha256sum *.AppImage > SHA256SUMS-appimage
-          echo "SHA-256 dos arquivos deste build:"
-          cat SHA256SUMS-appimage
-          while read -r soma nome; do
-            echo "::notice title=F5 SHA-256 (${nome#\*})::${soma}  ${nome#\*} (commit ${GITHUB_SHA})"
-          done < SHA256SUMS-appimage
+          {
+            cd appimage
+            echo "appimage/ (dono e permissão):"
+            ls -la
+            shopt -s nullglob
+            imagens=(*.AppImage)
+            if [ "${#imagens[@]}" -ne 1 ]; then
+              echo "::error::esperava um .AppImage em appimage/, achei ${#imagens[@]}: ${imagens[*]-nenhum}"
+              exit 1
+            fi
+            sudo chown "$(id -u):$(id -g)" "${imagens[0]}"
+            cp ../LEIA-ME-F5AcessoRemoto.txt .   # AGPL-3.0: commit e link do código-fonte deste build
+            ls -l "${imagens[0]}"
+            sha256sum "${imagens[0]}" > SHA256SUMS-appimage
+            echo "SHA-256 dos arquivos deste build:"
+            cat SHA256SUMS-appimage
+            while read -r soma nome; do
+              echo "::notice title=F5 SHA-256 (${nome#\*})::${soma}  ${nome#\*} (commit ${GITHUB_SHA})"
+            done < SHA256SUMS-appimage
+          } 2>&1 | tee "$RUNNER_TEMP/f5-6-sha.log"
 
       - name: Upload F5AcessoRemoto (Linux AppImage)
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
