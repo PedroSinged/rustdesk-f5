@@ -411,7 +411,9 @@ jobs:
               echo "::error::esperava um .AppImage em appimage/, achei ${#imagens[@]}: ${imagens[*]-nenhum}"
               exit 1
             fi
-            sudo chown "$(id -u):$(id -g)" "${imagens[0]}"
+            # A própria pasta appimage/ vira do root: a receita extrai o data.tar.xz do .deb como root, e
+            # a entrada "./" dele passa a pasta para root (visto no build 3 do Linux).
+            sudo chown "$(id -u):$(id -g)" . "${imagens[0]}"
             cp ../LEIA-ME-F5AcessoRemoto.txt .   # AGPL-3.0: commit e link do código-fonte deste build
             ls -l "${imagens[0]}"
             sha256sum "${imagens[0]}" > SHA256SUMS-appimage
