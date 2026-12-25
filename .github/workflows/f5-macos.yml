@@ -6,6 +6,7 @@
 # - SEM assinatura e SEM notarização (exigem conta de desenvolvedor Apple paga): o Gatekeeper vai
 #   barrar a primeira abertura; sem publicar release: o .dmg sai como artefato, com SHA256SUMS;
 # - sem cache nenhum (vcpkg, Rust, ponte): é o modo dos builds que a flutter-build.yml da tag publica;
+# - sem o `llvm` do Homebrew, como na master do RustDesk (ver o passo "Install build runtime");
 # - os SHA-256 do resultado saem como anotação, e, se um passo pesado falhar, o fim do log dele também.
 # Disparo: pela aba Actions (Run workflow) ou por push na branch f5/build-macos, que só anda para a
 # frente, até um commit da f5/<versão> com o "F5 - Verificar a marca" verde.
@@ -87,7 +88,10 @@ jobs:
         shell: bash
         run: |
           {
-          brew install llvm create-dmg
+          # F5: sem o `llvm`, como na master do RustDesk (já em db5427d, 13/12/2026): o bindgen usa a
+          # libclang do Xcode, e o Homebrew não tem pacote pronto do llvm para Intel; no macos-26-intel o
+          # `brew install llvm` compila o LLVM inteiro e o runner cai (tentativas 1 e 2 do build da 1.5.5).
+          brew install create-dmg
           # pkg-config is handled in a separate step, because it may be already installed by `macos-latest`(14.7.1) runner
           if command -v pkg-config &>/dev/null; then
               echo "pkg-config is already installed"
