@@ -35,6 +35,8 @@ importante para a frota.
    LLVM, vcpkg, runners e actions fixadas por commit. Confira também se o runner ainda existe no GitHub: o `macos-14`,
    por exemplo, foi aposentado e é recusado. No `f5-verificar.yml`, troque a branch do push e a versão do Dart, que é
    a do Flutter novo.
+   Olhe também a mesma `flutter-build.yml` na `master` do RustDesk: conserto só de CI (como o `llvm` do macOS, na 1.5.5)
+   costuma chegar lá antes da tag seguinte.
 4. **`f5/marca.sh`:** troque a versão conferida (`version = "<versão>"`). Os links do código-fonte (`LICENCA_URL`,
    `FONTE_COMMIT_URL`) já saem do commit que está sendo marcado.
 5. **Rode o `marca.sh` numa cópia limpa da tag nova** (`git worktree add`, nunca na pasta em que você edita). Ele para
@@ -108,6 +110,15 @@ grep -rn 'stun:\|turn:' libs/hbb_common/src src
   o build pede (`ponte-3-44: true`, só o macOS arm64).
 - **A verificação olha o commit.** O `verificar.sh` confere os workflows e o código do commit da cópia; para testar uma
   mudança de workflow, faça o commit antes.
+- **Builds da 1.5.5 que falharam só no CI** (sem nada no código):
+  - Linux: o container (Ubuntu 18.04) não tem locale, e o Python 3.6 não grava o acento do fabricante no `control` do
+    `.deb`. O script do container roda com `LC_ALL=C.UTF-8`.
+  - Linux: o `appimage-builder` roda como root e deixa a pasta `appimage/` e o `.AppImage` do root. O passo seguinte
+    devolve os dois ao runner (`chown`) antes de copiar.
+  - macOS Intel: o `llvm` do Homebrew não tem pacote pronto para Intel, e o `brew install llvm` compila o LLVM até o
+    runner cair. O build não instala o `llvm` (o bindgen usa a libclang do Xcode), como a master do RustDesk.
+  - macOS arm64: o GitHub avisa falta de capacidade, e o job fica sem máquina e é cancelado. É só tentar de novo mais
+    tarde.
 
 ## 6. Depois do build
 
