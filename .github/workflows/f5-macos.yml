@@ -81,7 +81,12 @@ jobs:
         run: bash f5/marca.sh 2>&1 | tee "$RUNNER_TEMP/f5-1-marca.log"
 
       - name: Install build runtime
+        # F5: nos builds do RustDesk este passo leva menos de 1 minuto; um runner que trava no brew
+        # não segura a fila por 6 horas: o passo falha em 30 minutos e o diagnóstico mostra onde parou.
+        timeout-minutes: 30
+        shell: bash
         run: |
+          {
           brew install llvm create-dmg
           # pkg-config is handled in a separate step, because it may be already installed by `macos-latest`(14.7.1) runner
           if command -v pkg-config &>/dev/null; then
@@ -89,6 +94,7 @@ jobs:
           else
               brew install pkg-config
           fi
+          } 2>&1 | tee "$RUNNER_TEMP/f5-1b-brew.log"
 
       - name: Install NASM
         run: |
